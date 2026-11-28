@@ -7014,6 +7014,77 @@
         }
       }
     },
+    "/api/v1/stewardship/grants": {
+      "get": {
+        "tags": [
+          "stewardship"
+        ],
+        "summary": "List Grants",
+        "description": "Active catalog entitlements: all for owner/admin, own for everyone else.",
+        "operationId": "list_grants_api_v1_stewardship_grants_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stewardship/grants/{grant_id}/revoke": {
+      "post": {
+        "tags": [
+          "stewardship"
+        ],
+        "summary": "Revoke Grant",
+        "operationId": "revoke_grant_api_v1_stewardship_grants__grant_id__revoke_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Grant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trust/overview": {
       "get": {
         "tags": [

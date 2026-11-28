@@ -112,9 +112,12 @@ def _insert(*rows):
 
 def _status(status: str | None):
     def handler(stmts, params):
-        return [] if status is None else [(status,)]
+        return [] if status is None else [{
+            "status": status, "kind": "access",
+            "dataset_id": None, "requested_by": None,
+        }]
 
-    return ("SELECT status FROM stewardship_request", handler)
+    return ("SELECT status, kind", handler)
 
 
 def _update(*rows):

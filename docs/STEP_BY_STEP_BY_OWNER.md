@@ -68,11 +68,15 @@ Merge rule for every step: branch `feature/mN-<slug>` → PR with the TEAM_GUIDE
 **Done when:** an MCP client (or `curl`) lists a real asset with a workspace key and gets 401 without one. Coordinate the tool shapes with @ashwin-v-s.
 
 ### S5 — Stewardship approval that grants access
+**Built at catalog level (2026-11-28):** `backend/migrations/0020_stewardship_grants.sql` adds `stewardship_grant`; approving an `access` request inserts one `ACTIVE` `SOURCE_PREVIEW` grant for the requester (idempotent via a partial unique index), writes a `STEWARDSHIP_GRANT` `audit_event`, and returns the grant. `GET /api/v1/stewardship/grants` lists active grants (own, or all for owner/admin) and `POST /api/v1/stewardship/grants/{id}/revoke` revokes one with a `STEWARDSHIP_GRANT_REVOKED` audit event. `require_permission("data:preview")` still allows owner/admin; everyone else is allowed only for an asset with an active grant (`backend/app/services/asset_access.py`). Tests: `tests/test_stewardship_grants.py`.
+
+**Not done:** this is a Kairos entitlement, not a warehouse `GRANT`; the M4 UI half is still required. Apply migration 0020 before relying on it — until it is applied, approval succeeds with an explicit `grant_note` and no grant row.
+
 1. In `backend/app/api/routes/stewardship.py`, on approve: create the grant through the same path used by source scope grants, append an `audit_event` (who, when, scope), and return the grant id.
 2. If the workspace cannot grant (no source credential / policy), return an explicit refusal — never a silent success.
 3. Tests: approve ⇒ grant row + audit event; reject ⇒ no grant; repeat approve is idempotent.
 
-**Done when:** M4 S8's UI button produces a visible grant state.
+**Done when:** M4 S8's UI button produces a visible grant state. (Backend path and tests are complete; this UI condition is still open.)
 
 ### S6 — Two-real-user walkthrough (demo gate, no code)
 1. Provision a second Supabase user; sign in as user B in the browser.
@@ -327,9 +331,9 @@ Each owner ticks a row only with the evidence attached (PR link, test name, API 
 
 | Owner | Step | Status | Evidence (PR / test / transcript) |
 | --- | --- | --- | --- |
-| @Jat-in32006 | M1 S1 `data:preview` permission | ☐ | |
-| @Jat-in32006 | M1 S2 read-only runner | ☐ | |
-| @Jat-in32006 | M1 S3 quality wiring | ☐ | |
+| @Jat-in32006 | M1 S1 `data:preview` permission | ☑ | `membership.PERMISSIONS`; `tests/test_data_preview_permission.py` (2026-11-28) |
+| @Jat-in32006 | M1 S2 read-only runner | ☑ | `backend/app/services/readonly_query.py`; `tests/test_readonly_query.py` |
+| @Jat-in32006 | M1 S3 quality wiring | ☑ | `quality.py` custom-sql branch; `tests/test_quality_governance.py` |
 | @Jat-in32006 | M1 S4 MCP server | ☐ | |
 | @Jat-in32006 | M1 S5 stewardship grant | ☐ | |
 | @Jat-in32006 | M1 S6 two-user walkthrough | ☐ | |

@@ -71,19 +71,22 @@ def test_freshness_uses_only_completed_run_timestamp_and_retains_evidence():
     assert result["evidence"]["run_id"] == "run-1"
 
 
-def test_custom_sql_assertion_is_never_executed():
-    result = _result_for_assertion(MemoryCursor([]), {
-        "dataset_id": "dataset-1", "assertion_type": "custom_sql", "definition": {"sql": "SELECT 1"},
-    })
-    assert result["status"] == "SKIPPED"
-    assert result["evidence"]["supported"] is False
+def test_custom_sql_assertion_requires_data_preview_permission():
+    with pytest.raises(HTTPException) as exc:
+        _result_for_assertion(MemoryCursor([]), {
+            "dataset_id": "dataset-1", "assertion_type": "custom_sql",
+            "definition": {"source_id": "11111111-1111-1111-1111-111111111111", "sql": "SELECT 1"},
+        })
+    assert exc.value.status_code == 403
+    assert "data:preview" in exc.value.detail
 
 
-def test_custom_sql_creation_fails_closed_before_database_access():
+def test_custom_sql_creation_rejects_missing_source_before_database_access():
     body = AssertionInput.model_validate({
         "dataset_id": "11111111-1111-1111-1111-111111111111", "name": "unsafe",
         "assertion_type": "custom_sql", "definition": {"sql": "SELECT 1"},
     })
     with pytest.raises(HTTPException) as exc:
         create_assertion(body, {"id": "11111111-1111-1111-1111-111111111111"})
-    assert exc.value.status_code == 501
+    assert exc.value.status_code == 422
+    assert "source_id" in exc.value.detail

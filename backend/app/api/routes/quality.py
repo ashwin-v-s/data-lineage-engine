@@ -7,6 +7,7 @@ execution contract.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from typing import Any, Literal
@@ -15,9 +16,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.api.routes.membership import require_role
+from backend.app import db as db_module
+from backend.app.api.routes import sources as sources_module
+from backend.app.api.routes.membership import PERMISSIONS, require_role, user_role
 from backend.app.auth import require_user
 from backend.app.db import get_conn
+from backend.app.services.asset_access import has_source_preview_grant
 from backend.app.services.freshness_evidence import last_successful_runtime_activity
 from backend.app.services.notification_delivery import (
     NotificationMessage,
@@ -25,6 +29,7 @@ from backend.app.services.notification_delivery import (
     dispatch_notification_emails,
 )
 from backend.app.services.quality_scorecard import build_scorecard
+from backend.app.services.readonly_query import ReadOnlyQueryRejected, run_read_only_query
 
 router = APIRouter(prefix="/quality", tags=["quality"], dependencies=[Depends(require_user)])
 
@@ -49,8 +54,76 @@ def _require_tables(cur, *tables: str) -> None:
         raise HTTPException(status_code=503, detail="M4 quality storage is unavailable; verify migration 0011_m4_governance.sql is applied.")
 
 
-def _result_for_assertion(cur, assertion: dict) -> dict:
-    """Evaluate bounded metadata-only assertions; never access source values."""
+def _ensure_source_preview(user: dict | None, dataset_id: Any) -> None:
+    """Owner/admin, or an approved stewardship grant for this asset."""
+    if user is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Custom SQL requires data:preview or an approved stewardship grant.",
+        )
+    if user_role(user) in PERMISSIONS["data:preview"]:
+        return
+
+    workspace_id = db_module._workspace_id.get()
+    user_id = user.get("id") or user.get("sub")
+    if not workspace_id or not user_id:
+        raise HTTPException(status_code=403, detail="No workspace context; access cannot be verified")
+
+    granted = False
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.stewardship_grant')")
+            row = cur.fetchone()
+            relation = row["relation"] if hasattr(row, "keys") else row[0]
+            if relation is not None:
+                granted = has_source_preview_grant(cur, workspace_id, user_id, dataset_id)
+
+    if not granted:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Requires the data:preview permission or an approved stewardship "
+                "grant for this asset."
+            ),
+        )
+
+
+def _custom_sql_definition(definition: dict) -> tuple[str, str, int, list[Any]]:
+    """Validate a custom-SQL definition without touching the database."""
+    source_id = definition.get("source_id")
+    try:
+        uuid.UUID(str(source_id))
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail="Custom SQL assertions require source_id (a source connection UUID).",
+        )
+
+    sql = definition.get("sql")
+    if not isinstance(sql, str) or not sql.strip():
+        raise HTTPException(status_code=422, detail="Custom SQL assertions require a SQL statement.")
+    if len(sql) > 20000:
+        raise HTTPException(status_code=422, detail="The SQL statement is too long.")
+
+    max_failed = definition.get("max_failed_rows", 0)
+    if isinstance(max_failed, bool) or not isinstance(max_failed, int) or not 0 <= max_failed <= 100000:
+        raise HTTPException(
+            status_code=422,
+            detail="max_failed_rows must be an integer between 0 and 100000.",
+        )
+
+    params = definition.get("params", [])
+    if not isinstance(params, list) or any(isinstance(value, (dict, list)) for value in params):
+        raise HTTPException(
+            status_code=422,
+            detail="params must be a flat list of scalar values.",
+        )
+
+    return str(source_id), sql, max_failed, params
+
+
+def _result_for_assertion(cur, assertion: dict, user: dict | None = None) -> dict:
+    """Evaluate bounded assertions over metadata or an authorized source query."""
     dataset_id = assertion["dataset_id"]
     kind = assertion["assertion_type"]
     definition = assertion["definition"] or {}
@@ -115,9 +188,35 @@ def _result_for_assertion(cur, assertion: dict) -> dict:
             age = max(0, int((datetime.now(timezone.utc) - last_activity).total_seconds() // 60))
             failed = int(age > threshold)
             evidence.update({"last_source_activity_at": last_activity.isoformat(), "age_minutes": age, "threshold_minutes": threshold, "evidence_id": str(row["evidence_id"]), "run_id": row["run_id"], "evidence_ref": row["evidence_ref"]})
+    elif kind == "custom_sql":
+        if user is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Custom SQL evaluation requires the data:preview permission.",
+            )
+        _ensure_source_preview(user, assertion["dataset_id"])
+        source_id, sql, max_failed_rows, params = _custom_sql_definition(definition)
+        config = sources_module._load_config(cur, uuid.UUID(source_id))
+        try:
+            outcome = run_read_only_query(config, sql, params=params)
+        except ReadOnlyQueryRejected as exc:
+            raise HTTPException(status_code=422, detail=f"{exc.code}: {exc}") from exc
+        checked = int(outcome["row_count"])
+        failed = checked if checked > max_failed_rows else 0
+        evidence.update(
+            {
+                "scope": "source_query",
+                "source_id": source_id,
+                "statement_sha256": hashlib.sha256(sql.encode("utf-8")).hexdigest(),
+                "returned_rows": checked,
+                "max_failed_rows": max_failed_rows,
+                "truncated": bool(outcome["truncated"]),
+                "columns": list(outcome["columns"]),
+            }
+        )
     else:
         status = "SKIPPED"
-        evidence.update({"supported": False, "reason": "Custom SQL is not executed: this deployment has no reviewed data:preview grant or isolated source-query runner."})
+        evidence.update({"supported": False, "reason": f"Unsupported assertion type: {kind}"})
 
     if status != "SKIPPED":
         status = "FAIL" if failed else "PASS"
@@ -153,7 +252,10 @@ def list_assertions(dataset_id: uuid.UUID | None = Query(default=None), user: di
 @router.post("/assertions", dependencies=[Depends(require_role("owner", "admin", "editor"))])
 def create_assertion(request: AssertionInput, user: dict = Depends(require_user)):
     if request.assertion_type == "custom_sql":
-        raise HTTPException(status_code=501, detail="Custom SQL assertions are disabled until an approved parameterized, read-only source-query runner and data:preview permission are available.")
+        # Validate the definition before any database access, then require the
+        # named data-access permission (owner/admin), never just an edit role.
+        _custom_sql_definition(request.definition)
+        _ensure_source_preview(user, request.dataset_id)
     with get_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             _require_tables(cur, "quality_assertion")
@@ -179,7 +281,7 @@ def evaluate_assertion(assertion_id: uuid.UUID, user: dict = Depends(require_use
             assertion = cur.fetchone()
             if assertion is None:
                 raise HTTPException(status_code=404, detail="Enabled assertion not found")
-            result = _result_for_assertion(cur, assertion)
+            result = _result_for_assertion(cur, assertion, user)
             cur.execute("""INSERT INTO quality_result (assertion_id,status,checked_count,failed_count,evidence,error_code)
                 VALUES (%s::uuid,%s,%s,%s,%s,%s) RETURNING id::text,evaluated_at""",
                 (assertion["id"], result["status"], result["checked_count"], result["failed_count"], Json(result["evidence"]), "UNSUPPORTED" if result["status"] == "SKIPPED" else None))

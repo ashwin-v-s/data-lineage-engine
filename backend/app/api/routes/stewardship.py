@@ -2,18 +2,21 @@
 
 A request is either ``access`` (a member asks for access to a catalog asset) or
 ``glossary`` (a member proposes a term).  Any authenticated member can raise
-one; only an owner or admin can resolve it.  Approval records a decision for
-the requester — it does not grant source-system access or publish a term.
+one; only an owner or admin can resolve it.  Approval of an ``access`` request
+creates a catalog entitlement (migration 0020) — it never changes permissions
+in the source warehouse, and it does not publish a glossary term.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from backend.app.api.routes.membership import require_role
+from backend.app.api.routes.membership import require_role, user_role
 from backend.app.auth import require_user
 from backend.app.db import get_conn
 
@@ -27,11 +30,21 @@ _REQUEST_COLUMNS = """
     resolved_by::text, resolved_at, created_at, updated_at
 """
 
+_GRANT_COLUMNS = """
+    id::text, request_id::text, dataset_id::text, user_id::text, scope, status,
+    granted_by::text, granted_at, revoked_by::text, revoked_at, note
+"""
+
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
 
 def _table_missing(cur, table: str) -> bool:
     cur.execute("SELECT to_regclass(%s)", (f"public.{table}",))
     row = cur.fetchone()
-    return row is None or row[0] is None
+    if row is None:
+        return True
+    value = row["relation"] if hasattr(row, "keys") else row[0]
+    return value is None
 
 
 class RequestCreate(BaseModel):
@@ -78,23 +91,28 @@ class Resolution(BaseModel):
         return text or None
 
 
+def _serialise_grant(row) -> dict:
+    data = dict(row)
+    for key in ("granted_at", "revoked_at"):
+        if data.get(key):
+            data[key] = data[key].isoformat()
+    return data
+
+
+_REQUEST_KEYS = (
+    "id", "kind", "dataset_id", "asset_label", "title", "detail",
+    "requested_by", "requested_by_label", "status", "resolution_note",
+    "resolved_by", "resolved_at", "created_at", "updated_at",
+)
+
+
 def _serialise(row) -> dict:
-    return {
-        "id": row[0],
-        "kind": row[1],
-        "dataset_id": row[2],
-        "asset_label": row[3],
-        "title": row[4],
-        "detail": row[5],
-        "requested_by": row[6],
-        "requested_by_label": row[7],
-        "status": row[8],
-        "resolution_note": row[9],
-        "resolved_by": row[10],
-        "resolved_at": row[11].isoformat() if row[11] else None,
-        "created_at": row[12].isoformat() if row[12] else None,
-        "updated_at": row[13].isoformat() if row[13] else None,
-    }
+    data = dict(row) if hasattr(row, "keys") else dict(zip(_REQUEST_KEYS, row))
+    for key in ("resolved_at", "created_at", "updated_at"):
+        value = data.get(key)
+        if value is not None and hasattr(value, "isoformat"):
+            data[key] = value.isoformat()
+    return {key: data.get(key) for key in _REQUEST_KEYS}
 
 
 @router.get("/requests")
@@ -174,13 +192,17 @@ def create_request(body: RequestCreate, user: dict = Depends(require_user)):
 
 
 def _resolve(request_id: uuid.UUID, status: Literal["APPROVED", "REJECTED"], note: str | None, user: dict) -> dict:
+    grant = None
+    grant_note: str | None = None
     with get_conn() as conn:
-        with conn.cursor() as cur:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if _table_missing(cur, "stewardship_request"):
                 raise HTTPException(status_code=503, detail=_UNPROVISIONED_DETAIL)
             cur.execute(
                 """
-                SELECT status FROM stewardship_request
+                SELECT status, kind, dataset_id::text AS dataset_id,
+                       requested_by::text AS requested_by
+                  FROM stewardship_request
                  WHERE id = %s::uuid
                    AND workspace_id = current_setting('kairos.workspace_id', true)::uuid
                 """,
@@ -189,7 +211,7 @@ def _resolve(request_id: uuid.UUID, status: Literal["APPROVED", "REJECTED"], not
             existing = cur.fetchone()
             if not existing:
                 raise HTTPException(status_code=404, detail="Stewardship request not found")
-            if existing[0] != "PENDING":
+            if existing["status"] != "PENDING":
                 raise HTTPException(status_code=409, detail="This request has already been resolved")
             cur.execute(
                 f"""
@@ -202,8 +224,72 @@ def _resolve(request_id: uuid.UUID, status: Literal["APPROVED", "REJECTED"], not
                 """,
                 (status, note, str(user.get("id") or user.get("sub")), str(request_id)),
             )
-            row = cur.fetchone()
-    return {"ok": True, "request": _serialise(row)}
+            updated = cur.fetchone()
+
+            # Approval of an access request creates the catalog entitlement.
+            if (
+                status == "APPROVED"
+                and existing["kind"] == "access"
+                and existing["dataset_id"]
+                and _UUID.match(str(existing["requested_by"] or ""))
+            ):
+                if _table_missing(cur, "stewardship_grant"):
+                    grant_note = (
+                        "Approved, but grant storage is not provisioned "
+                        "(migration 0020); the entitlement was not recorded."
+                    )
+                else:
+                    cur.execute(
+                        f"""
+                        INSERT INTO stewardship_grant
+                            (request_id, dataset_id, user_id, scope, granted_by, note)
+                        VALUES (%s::uuid, %s::uuid, %s::uuid, 'SOURCE_PREVIEW', %s::uuid, %s)
+                        ON CONFLICT (workspace_id, dataset_id, user_id, scope)
+                            WHERE status = 'ACTIVE'
+                        DO NOTHING
+                        RETURNING {_GRANT_COLUMNS}
+                        """,
+                        (
+                            str(request_id),
+                            str(existing["dataset_id"]),
+                            str(existing["requested_by"]),
+                            str(user.get("id") or user.get("sub")),
+                            note,
+                        ),
+                    )
+                    inserted = cur.fetchone()
+                    created = inserted is not None
+                    if inserted is None:
+                        cur.execute(
+                            f"""
+                            SELECT {_GRANT_COLUMNS} FROM stewardship_grant
+                             WHERE dataset_id = %s::uuid AND user_id = %s::uuid
+                               AND scope = 'SOURCE_PREVIEW' AND status = 'ACTIVE'
+                             LIMIT 1
+                            """,
+                            (str(existing["dataset_id"]), str(existing["requested_by"])),
+                        )
+                        inserted = cur.fetchone()
+                    if inserted:
+                        grant = _serialise_grant(inserted)
+                        if created:
+                            cur.execute(
+                                """
+                                INSERT INTO audit_event
+                                    (asset_id, event_type, severity, description, metadata, actor)
+                                VALUES (%s::uuid, 'STEWARDSHIP_GRANT', 'INFO', %s, %s, %s)
+                                """,
+                                (
+                                    str(existing["dataset_id"]),
+                                    "Stewardship approval granted catalog source-preview access.",
+                                    Json({"grant_id": grant["id"], "request_id": str(request_id), "scope": "SOURCE_PREVIEW"}),
+                                    str(user.get("id") or user.get("sub")),
+                                ),
+                            )
+    response = {"ok": True, "request": _serialise(updated), "grant": grant}
+    if grant_note:
+        response["grant_note"] = grant_note
+    return response
 
 
 @router.post("/requests/{request_id}/approve")
@@ -222,3 +308,73 @@ def reject_request(
     user: dict = Depends(require_role("owner", "admin")),
 ):
     return _resolve(request_id, "REJECTED", body.note if body else None, user)
+
+
+@router.get("/grants")
+def list_grants(user: dict = Depends(require_user)):
+    """Active catalog entitlements: all for owner/admin, own for everyone else."""
+    caller_id = str(user.get("id") or user.get("sub"))
+    role = user_role(user)
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if _table_missing(cur, "stewardship_grant"):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Stewardship grants are not provisioned (migration 0020 not applied)",
+                )
+            params: list = []
+            owner_filter = ""
+            if role not in ("owner", "admin"):
+                owner_filter = "AND user_id = %s::uuid"
+                params.append(caller_id)
+            cur.execute(
+                f"""
+                SELECT {_GRANT_COLUMNS} FROM stewardship_grant
+                 WHERE workspace_id = current_setting('kairos.workspace_id', true)::uuid
+                   AND status = 'ACTIVE' {owner_filter}
+                 ORDER BY granted_at DESC
+                """,
+                tuple(params),
+            )
+            rows = [_serialise_grant(row) for row in cur.fetchall()]
+    return {"grants": rows, "count": len(rows), "scope": "SOURCE_PREVIEW"}
+
+
+@router.post("/grants/{grant_id}/revoke")
+def revoke_grant(grant_id: uuid.UUID, user: dict = Depends(require_role("owner", "admin"))):
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if _table_missing(cur, "stewardship_grant"):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Stewardship grants are not provisioned (migration 0020 not applied)",
+                )
+            cur.execute(
+                f"""
+                UPDATE stewardship_grant
+                   SET status = 'REVOKED', revoked_by = %s::uuid, revoked_at = now()
+                 WHERE id = %s::uuid
+                   AND workspace_id = current_setting('kairos.workspace_id', true)::uuid
+                   AND status = 'ACTIVE'
+                RETURNING {_GRANT_COLUMNS}
+                """,
+                (str(user.get("id") or user.get("sub")), str(grant_id)),
+            )
+            row = cur.fetchone()
+            if row is not None:
+                cur.execute(
+                    """
+                    INSERT INTO audit_event
+                        (asset_id, event_type, severity, description, metadata, actor)
+                    VALUES (%s::uuid, 'STEWARDSHIP_GRANT_REVOKED', 'INFO', %s, %s, %s)
+                    """,
+                    (
+                        str(row["dataset_id"]),
+                        "Stewardship catalog entitlement revoked.",
+                        Json({"grant_id": str(grant_id), "scope": row["scope"]}),
+                        str(user.get("id") or user.get("sub")),
+                    ),
+                )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Active grant not found")
+    return {"ok": True, "grant": _serialise_grant(row)}

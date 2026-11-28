@@ -13,13 +13,18 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from psycopg2 import Error as PostgresError
 from pydantic import BaseModel, EmailStr, Field
 
 from backend.app.auth import require_user
 from backend.app.db import get_conn
-from backend.app.services.email_delivery import EmailDeliveryError, EmailSettings, invite_url, send_workspace_invitation
+from backend.app.services.email_delivery import (
+    EmailDeliveryError,
+    EmailSettings,
+    invite_url,
+    send_workspace_invitation,
+)
 
 router = APIRouter(prefix="/members", tags=["membership"], dependencies=[Depends(require_user)])
 
@@ -93,6 +98,57 @@ def require_role(*minimum_roles: str):
                 status_code=403,
                 detail=f"Requires one of these roles: {allowed}",
             )
+        return user
+
+    return guard
+
+
+# Named permissions are deliberately narrower than roles. Reading source rows is
+# a data-access permission: an editor may manage metadata assertions but must
+# not read source values until an owner/admin grants this.
+PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "data:preview": ("owner", "admin"),
+}
+
+
+def user_role(user: dict) -> Optional[str]:
+    """Return the caller's active workspace role (membership, never the JWT)."""
+    user_id = user.get("id") or user.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authenticated user id is missing")
+
+    from backend.app import db as _db
+    workspace_id = _db._workspace_id.get()
+    if not workspace_id:
+        raise HTTPException(
+            status_code=403,
+            detail="No workspace context; roles cannot be verified",
+        )
+
+    import sys
+    _mod = sys.modules[__name__]
+    with _mod.get_conn() as conn:
+        return _member_role(conn, workspace_id, user_id)
+
+
+def ensure_permission(user: dict, permission: str) -> None:
+    """Raise 403 unless the caller's role grants ``permission``."""
+    roles = PERMISSIONS.get(permission)
+    if roles is None:
+        raise HTTPException(status_code=500, detail=f"Unknown permission: {permission}")
+    role = user_role(user)
+    if role not in roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Requires the {permission} permission ({', '.join(roles)})",
+        )
+
+
+def require_permission(permission: str):
+    """Dependency form of :func:`ensure_permission`."""
+
+    def guard(user: dict = Depends(require_user)):
+        ensure_permission(user, permission)
         return user
 
     return guard

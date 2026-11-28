@@ -10142,6 +10142,77 @@
         ]
       }
     },
+    "/api/v1/stewardship/grants": {
+      "get": {
+        "description": "Active catalog entitlements: all for owner/admin, own for everyone else.",
+        "operationId": "list_grants_api_v1_stewardship_grants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Grants",
+        "tags": [
+          "stewardship"
+        ]
+      }
+    },
+    "/api/v1/stewardship/grants/{grant_id}/revoke": {
+      "post": {
+        "operationId": "revoke_grant_api_v1_stewardship_grants__grant_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Grant",
+        "tags": [
+          "stewardship"
+        ]
+      }
+    },
     "/api/v1/stewardship/requests": {
       "get": {
         "operationId": "list_requests_api_v1_stewardship_requests_get",

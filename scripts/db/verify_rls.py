@@ -112,6 +112,8 @@ WORKSPACE_SCOPED_TABLES = (
     "asset_certification",
     "asset_discussion",
     "asset_engagement",
+    # 0020_stewardship_grants.sql
+    "stewardship_grant",
 )
 
 # Exit codes.
