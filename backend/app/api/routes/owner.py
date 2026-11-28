@@ -4,25 +4,24 @@ Handles ownership management, assignment history, and approval workflows
 """
 
 import logging
-from uuid import UUID
 from datetime import datetime, timedelta
 from typing import Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Query, HTTPException, Depends
-from sqlalchemy import text
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from backend.app.db import get_db_connection
-from backend.app.auth import require_user
 from backend.app.api.routes.membership import require_role
+from backend.app.auth import require_user
+from backend.app.db import get_db_connection
 from backend.app.schemas.owner import (
+    ApproveOwnerRequest,
     AssignOwnerRequest,
     AssignOwnerResponse,
     OwnerAssignmentHistory,
-    OwnershipStats,
-    TeamMember,
     OwnerRequest,
     OwnerRequestCreate,
-    ApproveOwnerRequest,
+    OwnershipStats,
+    TeamMember,
 )
 
 logger = logging.getLogger(__name__)

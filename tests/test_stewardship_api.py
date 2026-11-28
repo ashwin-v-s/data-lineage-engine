@@ -103,6 +103,13 @@ def _list(*rows):
     return ("FROM stewardship_request", handler)
 
 
+def _dataset(found: bool = True):
+    def handler(stmts, params):
+        return [(1,)] if found else []
+
+    return ("FROM dataset", handler)
+
+
 def _insert(*rows):
     def handler(stmts, params):
         return list(rows) or [_request_row()]
@@ -173,7 +180,7 @@ def test_create_unprovisioned_returns_503(client, monkeypatch):
 # ── Creation ─────────────────────────────────────────────────────────────────
 
 def test_create_access_request(client, monkeypatch):
-    conn = _use(monkeypatch, _Conn(_regclass("stewardship_request"), _insert()))
+    conn = _use(monkeypatch, _Conn(_regclass("stewardship_request"), _dataset(), _insert()))
     response = client.post(
         "/api/v1/stewardship/requests",
         json={"kind": "access", "dataset_id": DATASET_ID, "asset_label": "public.orders", "detail": " Need access "},
@@ -189,6 +196,16 @@ def test_create_access_request(client, monkeypatch):
     assert insert_params[4] == "Need access"  # trimmed
     assert insert_params[5] == USER["id"]
     assert insert_params[6] == USER["email"]
+
+
+def test_access_request_rejects_an_asset_outside_the_workspace(client, monkeypatch):
+    _use(monkeypatch, _Conn(_regclass("stewardship_request"), _dataset(found=False)))
+    response = client.post(
+        "/api/v1/stewardship/requests",
+        json={"kind": "access", "dataset_id": DATASET_ID, "asset_label": "public.orders", "detail": "Need access"},
+    )
+    assert response.status_code == 422
+    assert "not found" in response.text.lower()
 
 
 def test_create_glossary_proposal(client, monkeypatch):

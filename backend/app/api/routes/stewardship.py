@@ -166,6 +166,22 @@ def create_request(body: RequestCreate, user: dict = Depends(require_user)):
         with conn.cursor() as cur:
             if _table_missing(cur, "stewardship_request"):
                 raise HTTPException(status_code=503, detail=_UNPROVISIONED_DETAIL)
+            if body.dataset_id:
+                # The asset must exist in the caller's workspace. RLS would hide
+                # a foreign asset, but the foreign key alone would still accept
+                # its id and leave a cross-tenant reference behind.
+                cur.execute(
+                    """
+                    SELECT 1 FROM dataset
+                     WHERE id = %s::uuid
+                       AND workspace_id = current_setting('kairos.workspace_id', true)::uuid
+                    """,
+                    (str(body.dataset_id),),
+                )
+                if cur.fetchone() is None:
+                    raise HTTPException(
+                        status_code=422, detail="Catalog asset not found in this workspace"
+                    )
             cur.execute(
                 f"""
                 INSERT INTO stewardship_request
@@ -263,7 +279,8 @@ def _resolve(request_id: uuid.UUID, status: Literal["APPROVED", "REJECTED"], not
                         cur.execute(
                             f"""
                             SELECT {_GRANT_COLUMNS} FROM stewardship_grant
-                             WHERE dataset_id = %s::uuid AND user_id = %s::uuid
+                             WHERE workspace_id = current_setting('kairos.workspace_id', true)::uuid
+                               AND dataset_id = %s::uuid AND user_id = %s::uuid
                                AND scope = 'SOURCE_PREVIEW' AND status = 'ACTIVE'
                              LIMIT 1
                             """,
