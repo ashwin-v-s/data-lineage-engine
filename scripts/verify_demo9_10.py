@@ -4,28 +4,38 @@ Demo 9: Freshness, Quality, Incident lifecycle
 Demo 10: Glossary, PII, Domains, Data Products
 """
 from __future__ import annotations
-import os, sys
+
+import os
+import sys
 import uuid as _uuid
+
 _RUN = _uuid.uuid4().hex[:6]  # unique suffix per run
 from dotenv import load_dotenv
+
 load_dotenv('.env')
 import httpx
 
 SUPABASE_URL = os.getenv('SUPABASE_URL', '').rstrip('/')
 ANON_KEY     = os.getenv('SUPABASE_PUBLISHABLE_KEY', '')
+DEMO_EMAIL   = os.getenv('KAIROS_DEMO_EMAIL', '').strip()
+DEMO_PASSWORD = os.getenv('KAIROS_DEMO_PASSWORD', '')
 BASE         = 'https://data-lineage-engine-mu.vercel.app'
+
+if not (SUPABASE_URL and ANON_KEY and DEMO_EMAIL and DEMO_PASSWORD):
+    print('Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, KAIROS_DEMO_EMAIL and KAIROS_DEMO_PASSWORD first.')
+    sys.exit(1)
 
 resp = httpx.post(
     f'{SUPABASE_URL}/auth/v1/token?grant_type=password',
     headers={'apikey': ANON_KEY, 'Content-Type': 'application/json'},
-    json={'email': 'pranavsamal43@gmail.com', 'password': 'Kairos_Test_2026!'},
+    json={'email': DEMO_EMAIL, 'password': DEMO_PASSWORD},
     timeout=15,
 )
 if resp.status_code != 200:
     print('Login failed:', resp.json()); sys.exit(1)
 TOKEN = resp.json()['access_token']
 AUTH  = {'Authorization': f'Bearer {TOKEN}', 'Content-Type': 'application/json'}
-print(f'Signed in: pranavsamal43@gmail.com\n')
+print(f'Signed in: {DEMO_EMAIL}\n')
 
 results = []
 
@@ -88,9 +98,9 @@ else:
     print('\n  Workspace has no catalog assets — SLA creation skipped')
     print('  (Read-only flow verified above)')
 
-print(f'\n  Demo 9 honest state: Routes return 200. SLA create/evaluate/incident')
-print(f'  lifecycle needs at least one imported dataset to create SLAs.')
-print(f'  Scheduler execution is on-demand only (no background scheduler running).')
+print('\n  Demo 9 honest state: Routes return 200. SLA create/evaluate/incident')
+print('  lifecycle needs at least one imported dataset to create SLAs.')
+print('  Scheduler execution is on-demand only (no background scheduler running).')
 
 # ═══════════════════════════════════════════════════════════════════════════════
 print()

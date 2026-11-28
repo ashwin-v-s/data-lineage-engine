@@ -1,23 +1,34 @@
 """Check demo 9 and 10 routes against live deployed URL and local app."""
-import os, sys
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from dotenv import load_dotenv
+
 load_dotenv('.env')
 import httpx
 
-# Get token
+# Get token. Demo account credentials stay in the environment (see .env) so no
+# password is stored in the repository.
 SUPABASE_URL = os.getenv('SUPABASE_URL', '').rstrip('/')
 ANON_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY', '')
+DEMO_EMAIL = os.getenv('KAIROS_DEMO_EMAIL', '').strip()
+DEMO_PASSWORD = os.getenv('KAIROS_DEMO_PASSWORD', '')
+if not (SUPABASE_URL and ANON_KEY and DEMO_EMAIL and DEMO_PASSWORD):
+    print('Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, KAIROS_DEMO_EMAIL and KAIROS_DEMO_PASSWORD first.')
+    sys.exit(1)
 headers_sb = {'apikey': ANON_KEY, 'Content-Type': 'application/json'}
 resp = httpx.post(
     f'{SUPABASE_URL}/auth/v1/token?grant_type=password',
     headers=headers_sb,
-    json={'email': 'pranavsamal43@gmail.com', 'password': 'Kairos_Test_2026!'},
+    json={'email': DEMO_EMAIL, 'password': DEMO_PASSWORD},
     timeout=15
 )
 if resp.status_code != 200:
     print('Login failed:', resp.json()); sys.exit(1)
 TOKEN = resp.json()['access_token']
-print(f'Logged in: pranavsamal43@gmail.com\n')
+print(f'Logged in: {DEMO_EMAIL}\n')
 
 BASE = 'https://data-lineage-engine-mu.vercel.app'
 auth = {'Authorization': f'Bearer {TOKEN}'}
@@ -62,6 +73,7 @@ test('GET', '/api/v1/governance/freshness',              'Re-check freshness aft
 
 # Check quality routes
 from backend.app.main import app
+
 all_routes = sorted([r.path for r in app.routes if hasattr(r, 'path') and '/api/' in r.path])
 quality_routes = [r for r in all_routes if 'quality' in r or 'assertion' in r]
 print(f'\n  Quality routes in app: {quality_routes if quality_routes else "none — quality not yet wired"}')
