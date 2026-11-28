@@ -8,3 +8,4 @@
 - `python scripts/test_connection.py` checks the configured database connection and requires valid environment settings and network access to Supabase.
 - `python scripts/db/verify_rls.py` verifies row-level-security hardening of the business tables; run it against a release database and expect a zero exit code.
 - `python scripts/run_migration.py` is a legacy helper that applies only migration 0001; use the numbered migration instructions in `docs/SUPABASE_SETUP.md` for a complete setup.
+- `python scripts/load_test.py --base-url <api-base> --ramp 1,5,10,25,50 --duration 30` measures capacity against a running API (read-only by default) and reports per-endpoint p50/p95/p99 latency and 5xx rates. `k6 run -e BASE_URL=... -e TOKEN=... scripts/load/k6_kairos.js` is the k6 equivalent.
