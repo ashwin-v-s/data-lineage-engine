@@ -48,14 +48,20 @@ from typing import Any, AsyncGenerator, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
-
-logger = logging.getLogger("kairos.api")
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.errors import api_error
 from backend.app.auth import require_user
-from backend.app.db import get_conn, reset_workspace_id, set_workspace_id
+from backend.app.db import (
+    current_workspace_id,
+    get_conn,
+    reset_workspace_id,
+    set_workspace_id,
+)
+
+logger = logging.getLogger("kairos.api")
 from backend.app.identity.canonical_ids import canonical_import_identity
 from backend.app.services.openlineage_ingest import (
     MAX_BATCH_SIZE,
@@ -215,6 +221,24 @@ async def openlineage_producer(request: Request) -> AsyncGenerator[dict, None]:
         yield user
 
 
+def _store_openlineage_events(raw_events: list[Any], workspace_id: str | None) -> dict[str, Any]:
+    """Persist a batch on a worker thread, with the workspace bound explicitly.
+
+    ``get_conn`` resolves the workspace from a ContextVar. A worker thread
+    starts from a copy of the caller's context, but re-binding the id here keeps
+    the write scoped even if that copy is lost. All blocking psycopg2 work stays
+    off the event loop, so one slow ingest cannot stall other requests.
+    """
+    token = set_workspace_id(workspace_id) if workspace_id else None
+    try:
+        with get_conn() as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                return ingest_openlineage_events(cur, raw_events)
+    finally:
+        if token is not None:
+            reset_workspace_id(token)
+
+
 @router.post(
     "/openlineage/preview",
     summary="Validate and preview OpenLineage events without writing",
@@ -255,10 +279,11 @@ async def ingest_openlineage(request: Request, producer: dict = Depends(openline
                 "diagnostics": ["Empty event batch."],
             },
         )
+    workspace_id = producer.get("workspace_id") or current_workspace_id()
     try:
-        with get_conn() as conn:
-            with conn.cursor(cursor_factory=RealDictCursor) as cur:
-                result = ingest_openlineage_events(cur, raw_events)
+        result = await run_in_threadpool(
+            _store_openlineage_events, raw_events, workspace_id
+        )
     except Exception:
         # The driver message can carry host, user or table detail. Log it with the
         # request id and give the caller a stable message instead.

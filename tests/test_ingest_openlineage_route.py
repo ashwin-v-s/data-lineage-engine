@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import json
 import sys
+import threading
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
@@ -521,6 +522,41 @@ def test_hmac_signature_rejects_a_tampered_body(monkeypatch, cursor):
     assert resp.status_code == 401, resp.text
     assert resp.json()["error"]["code"] == "UNAUTHENTICATED"
     assert len(cursor.evidence) == 0
+
+
+def test_r15_storage_runs_on_a_worker_thread_with_the_workspace_bound(monkeypatch, cursor):
+    """The blocking write leaves the event loop and stays workspace-scoped."""
+    from backend.app import db as db_module
+    from backend.app.api.routes import ingest as ingest_route
+
+    workspace = "22222222-2222-4222-8222-222222222222"
+    seen: dict[str, object] = {}
+
+    def fake_store(cur, events):
+        seen["workspace"] = db_module.current_workspace_id()
+        seen["thread"] = threading.current_thread()
+        return {
+            "accepted": len(events),
+            "duplicate": 0,
+            "skipped": 0,
+            "evidence_created": 0,
+            "edges_created": 0,
+            "runs_written": 0,
+            "diagnostics": [],
+        }
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        openlineage_producer,
+        lambda: {"id": None, "workspace_id": workspace},
+    )
+    monkeypatch.setattr(ingest_route, "ingest_openlineage_events", fake_store)
+
+    resp = _post(cursor, "/api/v1/ingest/openlineage", _complete_event())
+
+    assert resp.status_code == 200, resp.text
+    assert seen["workspace"] == workspace
+    assert seen["thread"] is not threading.main_thread()
 
 
 def test_hmac_header_without_a_configured_secret_is_rejected(monkeypatch, cursor):

@@ -72,6 +72,11 @@ def reset_workspace_id(token) -> None:
     _workspace_id.reset(token)
 
 
+def current_workspace_id() -> str | None:
+    """Return the workspace bound to the current request context, if any."""
+    return _workspace_id.get()
+
+
 def _apply_workspace_scope(conn) -> None:
     workspace_id = _workspace_id.get()
     if not workspace_id:
