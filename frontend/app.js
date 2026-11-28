@@ -524,7 +524,7 @@ function integrationsPage() {
 function stewardshipPage(){
   const kinds=[['access','Access request'],['glossary','Glossary proposal']];
   return head('Stewardship requests','Access requests and glossary proposals raised by workspace members, resolved by an owner or admin.','<button class="btn" data-action="stewardship-refresh">Refresh</button>')
-    +notice('Workspace-scoped decisions.','Resolving a request records the decision for the requester and the workspace audit trail. It does not grant source-system access or publish a glossary term automatically.')
+    +notice('Workspace-scoped decisions.','Approving an access request records a catalog source-preview entitlement for that one asset and an audit event. It never changes permissions in the source warehouse, and it does not publish a glossary term automatically.')
     +'<div id="stewardshipSummary" class="stat-grid"><div class="empty-state">Loading stewardship requests…</div></div>'
     +'<div class="page-stack">'
     +panel('Raise a request','<div class="panel-body"><form id="stewardshipForm" class="form-grid">'
@@ -535,11 +535,16 @@ function stewardshipPage(){
       +'<div class="toolbar"><button class="btn primary" type="submit">Submit request</button></div>'
       +'</form><p class="small-note">Requests are stored in this workspace. Only an owner or admin can approve or reject them.</p></div>')
     +panel('Requests','<div class="panel-body"><div id="stewardshipList"><div class="empty-state"><strong>Loading requests…</strong></div></div></div>')
+    +panel('Source-preview entitlements','<div class="panel-body"><p class="small-note">Approving an access request records a catalog entitlement for one asset: that member may run reviewed read-only previews for it. It never changes permissions in the source warehouse.</p><div id="stewardshipGrants"><div class="empty-state"><strong>Loading entitlements…</strong></div></div></div>')
     +'</div>'
 }
 function stewardshipRowLabel(r){return r.kind==='glossary'?(r.title||'Untitled term'):(r.asset_label||r.dataset_id||'Asset not recorded')}
+let stewardshipRequestCache=[];
+function stewardshipAssetLabel(datasetId){const asset=A.find(x=>String(x.id)===String(datasetId));return asset?(asset.path||asset.name):(datasetId?String(datasetId).slice(0,8)+'…':'Asset not recorded')}
+function stewardshipMemberLabel(userId){const request=stewardshipRequestCache.find(r=>String(r.requested_by||'')===String(userId||''));return (request&&request.requested_by_label)||(userId?'Member '+String(userId).slice(0,8)+'…':'Member not recorded')}
 function renderStewardshipList(data){
   const rows=Array.isArray(data.requests)?data.requests:[];
+  stewardshipRequestCache=rows;
   const summary=$('#stewardshipSummary'),box=$('#stewardshipList');if(!box)return;
   const counts={PENDING:0,APPROVED:0,REJECTED:0};rows.forEach(r=>{if(counts[r.status]!==undefined)counts[r.status]++});
   if(summary)summary.innerHTML=card('Pending',counts.PENDING,'!','Waiting on an owner or admin')+card('Approved',counts.APPROVED,'✓','Resolved in favour of the requester')+card('Rejected',counts.REJECTED,'×','Closed without approval')+card('Total returned',rows.length,'◇','Requests in this workspace');
@@ -559,6 +564,7 @@ async function loadStewardship(){
   if(S.dataMode!=='postgresql'){
     const demoSummary=$('#stewardshipSummary');if(demoSummary)demoSummary.innerHTML='';
     box.innerHTML='<div class="empty-state"><strong>Requests are not included in demo preview</strong><p>Stewardship requests are persisted workspace records. Switch to Live catalog to review or raise them; no sample requests are substituted here.</p></div>';
+    const demoGrants=$('#stewardshipGrants');if(demoGrants)demoGrants.innerHTML='<div class="empty-state"><strong>Entitlements are not included in demo preview</strong><p>Source-preview entitlements are persisted workspace records. Switch to Live catalog to review or revoke them.</p></div>';
     return;
   }
   box.innerHTML='<div class="empty-state"><strong>Loading requests…</strong></div>';
@@ -567,10 +573,41 @@ async function loadStewardship(){
     const data=await readApiPayload(response,'Stewardship API');
     if(!response.ok)throw new Error(data.detail||data.error?.message||'Stewardship request failed (HTTP '+response.status+').');
     renderStewardshipList(data);
+    await loadStewardshipGrants();
   }catch(error){
     const summary=$('#stewardshipSummary');if(summary)summary.innerHTML='';
     box.innerHTML='<div class="empty-state"><strong>Stewardship requests could not be loaded</strong><p>'+esc(error.message||'The stewardship API could not be read.')+'</p><p class="small-note">No sample requests are shown in place of an API failure.</p></div>';
+    const grantsBox=$('#stewardshipGrants');if(grantsBox)grantsBox.innerHTML='<div class="empty-state"><strong>Entitlements could not be loaded</strong><p>The request list failed, so entitlements were not queried.</p></div>';
   }
+}
+async function loadStewardshipGrants(){
+  const box=$('#stewardshipGrants');if(!box)return;
+  if(S.dataMode!=='postgresql')return;
+  box.innerHTML='<div class="empty-state"><strong>Loading entitlements…</strong></div>';
+  try{
+    const response=await fetch('/api/v1/stewardship/grants',{credentials:'same-origin',headers:{Accept:'application/json'}});
+    const data=await readApiPayload(response,'Stewardship API');
+    if(response.status===503){
+      box.innerHTML='<div class="empty-state"><strong>Entitlements are not provisioned</strong><p>'+esc(data.detail||'The grant table is not available on this server.')+'</p><p class="small-note">Approving an access request still records the decision and audit event, but no enforceable entitlement exists until migration 0020 is applied.</p></div>';
+      return;
+    }
+    if(!response.ok)throw new Error(data.detail||data.error?.message||'Entitlements failed (HTTP '+response.status+').');
+    renderStewardshipGrants(data);
+  }catch(error){
+    box.innerHTML='<div class="empty-state"><strong>Entitlements could not be loaded</strong><p>'+esc(error.message||'The entitlement API could not be read.')+'</p></div>';
+  }
+}
+function renderStewardshipGrants(data){
+  const box=$('#stewardshipGrants');if(!box)return;
+  const rows=Array.isArray(data.grants)?data.grants:[];
+  if(!rows.length){box.innerHTML='<div class="empty-state"><strong>No active source-preview entitlements</strong><p>Approving an access request linked to a catalog asset adds one here. Each entitlement covers that member and that asset only.</p></div>';return}
+  box.innerHTML=table(['Asset','Member','Scope','Granted','Actions'],rows.map(g=>'<tr>'
+    +'<td data-label="Asset"><strong>'+esc(stewardshipAssetLabel(g.dataset_id))+'</strong></td>'
+    +'<td data-label="Member">'+esc(stewardshipMemberLabel(g.user_id))+'</td>'
+    +'<td data-label="Scope">'+pill('SOURCE PREVIEW')+'</td>'
+    +'<td data-label="Granted">'+esc(fmtWhen(g.granted_at))+'</td>'
+    +'<td data-label="Actions"><button class="btn small danger" data-action="stewardship-grant-revoke" data-id="'+esc(g.id)+'">Revoke</button></td>'
+    +'</tr>'));
 }
 async function submitStewardship(form){
   const button=form.querySelector('[type="submit"]');
@@ -600,9 +637,23 @@ async function resolveStewardship(id,decision,note){
     const response=await fetch('/api/v1/stewardship/requests/'+encodeURIComponent(id)+'/'+decision,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify(note?{note}:{})});
     const data=await readApiPayload(response,'Stewardship API');
     if(!response.ok)throw new Error(data.detail||data.error?.message||'The decision could not be saved.');
-    toast(decision==='approve'?'Request approved.':'Request rejected.');
+    if(decision==='approve'){
+      if(data.grant_note)toast(data.grant_note,true);
+      else if(data.grant)toast('Request approved. Source-preview entitlement recorded for '+stewardshipAssetLabel(data.grant.dataset_id)+'.');
+      else toast('Request approved.');
+    }else toast('Request rejected.');
     await loadStewardship();
   }catch(error){toast(error.message||'The decision could not be saved.',true)}
+}
+async function revokeStewardshipGrant(id){
+  if(!window.confirm('Revoke this catalog entitlement? The member will lose source-preview access for this asset.'))return;
+  try{
+    const response=await fetch('/api/v1/stewardship/grants/'+encodeURIComponent(id)+'/revoke',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});
+    const data=await readApiPayload(response,'Stewardship API');
+    if(!response.ok)throw new Error(data.detail||data.error?.message||'The entitlement could not be revoked.');
+    toast('Entitlement revoked.');
+    await loadStewardshipGrants();
+  }catch(error){toast(error.message||'The entitlement could not be revoked.',true)}
 }
 function rejectStewardshipDialog(id){
   modal('Reject stewardship request','<form id="stewardshipRejectForm" data-request-id="'+esc(id)+'"><div class="field"><label for="stewardshipRejectNote">Reason (optional)</label><textarea id="stewardshipRejectNote" class="field-input" rows="3" maxlength="2000" placeholder="Explain the decision for the requester"></textarea></div><p class="small-note">The requester sees this note next to the rejected request.</p><div class="toolbar"><button class="btn primary danger" type="submit">Reject request</button><button class="btn" type="button" data-action="close-modal">Cancel</button></div></form>');
@@ -823,6 +874,7 @@ else if(a==='export-quality')csv('kairos-quality.csv',Q)
 else if(a==='stewardship-refresh'){loadStewardship()}
 else if(a==='stewardship-approve'){resolveStewardship(id,'approve')}
 else if(a==='stewardship-reject'){rejectStewardshipDialog(id)}
+else if(a==='stewardship-grant-revoke'){revokeStewardshipGrant(id)}
 else if(a==='select-evidence'){S.selectedEv=id;render();const box=document.querySelector('.side-stack');if(box&&box.getBoundingClientRect().top>window.innerHeight-120)box.scrollIntoView({block:'nearest'})}
 else if(a==='copy-evidence'){const ev=V.find(x=>x.id===id);if(ev)navigator.clipboard?.writeText(JSON.stringify(ev,null,2)).then(()=>toast('Evidence JSON copied.')).catch(()=>modal('Evidence JSON','<pre>'+esc(JSON.stringify(ev,null,2))+'</pre>'))}
 else if(a==='run-details'){const r=R.find(x=>x.id===id);if(r)modal(r.name,'<div>'+pill(r.status)+'</div><div class="modal-grid">'+[['Run ID',r.id],['Started',r.start],['Duration',r.duration],['Assets',r.assets],['Events',r.events],['Environment',r.env]].map(p=>'<div class="modal-tile"><small>'+p[0]+'</small><strong>'+esc(p[1])+'</strong></div>').join('')+'</div><p class="small-note">Run details returned by the catalog API.</p>')}
