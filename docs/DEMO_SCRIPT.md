@@ -215,11 +215,14 @@ lineage. That is enforced by the test suite."*
 ### Step 12 — Honest limits closing
 **Presenter says out loud:**
 
-> "What you have seen is a local prototype. Three things are not yet complete:
-> first, there is no deployed URL — Vercel deployment is pending infrastructure
-> setup. Second, the research experiment has benchmark cases but `run_real()`
-> is not yet wired to the ground-truth provider. Third, automatic freshness
-> scheduling requires a scheduler that is not yet running.
+> "This is a deployed product, not a local prototype. It runs at
+> https://data-lineage-engine-5i2x.vercel.app, the freshness evaluator runs on a
+> schedule, and the research ran on committed benchmark cases. Three limits stay
+> on the record: ground truth is human-derived rather than machine-verified
+> (ReferenceInterpreterProvider, RESEARCH_LOG R-01); at zero loss the engine and
+> several baselines tie, so the discriminating evidence comes from the loss
+> levels, not the headline accuracy; and GitHub and PostgreSQL sources are only
+> usable once an operator configures credentials.
 >
 > Everything shown — sign-in, import, catalog readback, lineage labels, and
 > workspace isolation — is real and backed by a passing test or a database query.

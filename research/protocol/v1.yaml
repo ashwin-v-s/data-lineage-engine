@@ -1,6 +1,8 @@
 # Kairos Research Protocol v1
 # Pack Section 42.  MUST be committed before the full experiment run.
-# Status: PARTIAL — M5-owned fields filled 2026-11-02; team fields still TBD.
+# Status: ACTIVE — decision fields resolved 2026-11-03. The only remaining TBD
+# markers are run-time environment fields (python_version, platform, git_sha),
+# which the runner fills when it writes an artifact.
 #
 # Frozen values are marked LOCKED.
 # Values awaiting team decision are marked TBD + decision reference.

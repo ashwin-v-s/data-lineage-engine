@@ -1,5 +1,10 @@
 # Kairos Benchmark Results — PLUMBING Evidence Only
 
+> **Read `docs/RESULTS_REPORT.md` for the real benchmark run.** This file records
+> plumbing-mode runs on the 8-unit mock fixture only. The real 108-run matrix on
+> 13 committed cases is reported in `docs/RESULTS_REPORT.md`; its level-0 verdict
+> is **Inconclusive** because the engine and B2–B5 tie at `committed_accuracy = 1.0`.
+
 ## What was executed
 
 The **existing plumbing-mode protocol runner** (`research/experiments/run.py`) was

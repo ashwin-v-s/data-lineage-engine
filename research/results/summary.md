@@ -2,9 +2,10 @@
 
 > **IMPORTANT:** Ground truth uses `ReferenceInterpreterProvider` (human-derived,
 > semi-automated). See `docs/RESEARCH_LOG.md` Entry R-01.
-> These are REAL findings on 10 benchmark cases.
+> These are real runs on 13 committed cases; interpretation and limitations are in
+> `docs/RESULTS_REPORT.md`, including the level-0 baseline tie.
 
-**Cases:** 10 (W01–W10)  |  **Mechanisms:** 6  |  **Levels:** 6  |  **Seeds:** 3  |  **Total runs:** 108
+**Cases:** 13  |  **Mechanisms:** 6  |  **Levels:** 6  |  **Seeds:** 3  |  **Total runs:** 108
 
 ## K1–K8 Kill Criteria Verdicts (MCAR, level=0)
 
@@ -17,9 +18,10 @@
 | K5 | ✅ PASS | proposed_recall=1.0 vs B1=0.0 |
 | K6 | ✅ PASS | recall at levels: [(0, 1.0), (10, 0.8947), (30, 0.7105), (50, 0.5), (70, 0.2895), (90, 0.1053)] |
 | K7 | ✅ PASS | false_refutation=0.0 == 0 at level 0 |
-| K8 | ✅ PASS | proposed_committed_acc=1.0 >= B3=1.0 |
+| K8 | ⚠️ INCONCLUSIVE | proposed_committed_acc=1.0 == B3=1.0 (both perfect — no separation) |
 
-**Overall verdict: Supported**
+**Overall verdict: Inconclusive**
+**Baseline separation:** INCONCLUSIVE — proposed=1.0 vs best baseline B2=1.0 at level 0 — no baseline separation
 
 ## Proposed Engine vs Baselines — level=0, macro-averaged over 3 seeds
 
@@ -105,7 +107,7 @@
 1. **Semi-automated ground truth.** Truth labels are human-derived propagation maps
    (ReferenceInterpreterProvider), not machine-verified ProvSQL traces.
    See `docs/RESEARCH_LOG.md` Entry R-01.
-2. **10-case SQL subset.** Results cover PROJECTION, ARITHMETIC, CASE_WHEN, SUM,
+2. **13-case SQL subset.** Results cover PROJECTION, ARITHMETIC, CASE_WHEN, SUM,
    JOIN, COUNT(*), WHERE, COALESCE, SELECT*, CASE_WHEN_all_branches only.
 3. **Mixed granularity not tested.** AQ-4: DATASET and COLUMN level predictions
    are scored separately per protocol; no cross-granularity cases in this set.

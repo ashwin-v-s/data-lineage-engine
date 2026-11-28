@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from research.experiments.protocol_loader import load_protocol, validate_protocol
-from research.experiments.run import run_real, run_plumbing
+from research.experiments.run import run_real
 
 PROTOCOL_PATH = ROOT / "research" / "protocol" / "v1.yaml"
 OUTPUT_PATH   = ROOT / "research" / "results"
@@ -130,12 +130,13 @@ def check_k1_k8(summary: dict) -> dict:
         verdicts["K2"] = ("PASS" if proposed_fr <= 0.15 else "FAIL",
                           f"false_refutation={proposed_fr} {'<=' if proposed_fr <= 0.15 else '>'} 0.15")
 
-    # K3 — skip if fo is None (no NOT_PROPAGATED cases in ground truth at this level)
+    # K3 — no negative prediction/truth pair scored at this level is not a pass.
     if proposed_fo is not None:
         verdicts["K3"] = ("PASS" if proposed_fo <= 0.20 else "INCONCLUSIVE",
                           f"false_observation={proposed_fo}")
     else:
-        verdicts["K3"] = ("PASS", "false_observation=N/A (no NOT_PROPAGATED cases in ground truth — all benchmark labels are PROPAGATED)")
+        verdicts["K3"] = ("INCONCLUSIVE",
+                          "false_observation=N/A — no NOT_PROPAGATED pair was scored at this level; NOT_PROPAGATED cases W11–W13 exist in the benchmark")
 
     # K4
     if proposed_ur is not None:
@@ -159,12 +160,30 @@ def check_k1_k8(summary: dict) -> dict:
         verdicts["K6"] = ("PASS" if monotone else "INCONCLUSIVE",
                           f"recall at levels: {[(l, r) for l, r in valid_recalls]}")
 
-    # K8 — if both equal 1.0, treat as PASS
+    # K8 — equality with B3 at level 0 is a tie, not a win.
     if proposed_ca is not None and B3_ca is not None:
-        if proposed_ca >= B3_ca:
-            verdicts["K8"] = ("PASS", f"proposed_committed_acc={proposed_ca} >= B3={B3_ca}")
+        if proposed_ca > B3_ca:
+            verdicts["K8"] = ("PASS", f"proposed_committed_acc={proposed_ca} > B3={B3_ca}")
+        elif proposed_ca == B3_ca:
+            verdicts["K8"] = ("INCONCLUSIVE", f"proposed_committed_acc={proposed_ca} == B3={B3_ca} (both perfect — no separation)")
         else:
-            verdicts["K8"] = ("INCONCLUSIVE", f"proposed_committed_acc={proposed_ca} vs B3={B3_ca}")
+            verdicts["K8"] = ("FAIL", f"proposed_committed_acc={proposed_ca} < B3={B3_ca}")
+
+    # A positive verdict is only meaningful if the engine separates from the
+    # trivial baselines. At 0% loss every method can score 1.0 when the cases
+    # are easy, so record the separation explicitly.
+    baseline_cas = {m: get_avg(m, "committed_accuracy") for m in ("B1", "B2", "B3", "B4", "B5")}
+    comparable = {m: v for m, v in baseline_cas.items() if v is not None}
+    if proposed_ca is not None and comparable:
+        best_method = max(comparable, key=lambda m: comparable[m])
+        best_value = comparable[best_method]
+        if best_value >= proposed_ca:
+            verdicts["DISCRIMINATION"] = (
+                "INCONCLUSIVE",
+                f"proposed={proposed_ca} vs best baseline {best_method}={best_value} at level 0 — no baseline separation",
+            )
+        else:
+            verdicts["DISCRIMINATION"] = ("PASS", f"proposed={proposed_ca} > best baseline {best_method}={best_value}")
 
     return verdicts
 
@@ -199,13 +218,18 @@ def write_summary_json(results: list[dict], summary: dict, verdicts: dict) -> No
 
 def write_summary_md(results: list[dict], summary: dict, verdicts: dict) -> None:
     lines = []
+    n_cases = next((r.get("n_cases") for r in results if r.get("n_cases")), None)
+    if not n_cases:
+        n_cases = len({c for r in results for c in (r.get("case_ids") or [])})
+    case_text = f"{n_cases} committed cases" if n_cases else "the committed cases"
     lines.append("# Kairos Research Results — Benchmark Matrix Summary")
     lines.append("")
     lines.append("> **IMPORTANT:** Ground truth uses `ReferenceInterpreterProvider` (human-derived,")
     lines.append("> semi-automated). See `docs/RESEARCH_LOG.md` Entry R-01.")
-    lines.append("> These are REAL findings on 10 benchmark cases.")
+    lines.append(f"> These are real runs on {case_text}; interpretation and limitations are in")
+    lines.append("> `docs/RESULTS_REPORT.md`, including the level-0 baseline tie.")
     lines.append("")
-    lines.append(f"**Cases:** 10 (W01–W10)  |  **Mechanisms:** {len(MECHANISMS)}  |  **Levels:** {len(LEVELS)}  |  **Seeds:** {len(SEEDS)}  |  **Total runs:** {len(results)}")
+    lines.append(f"**Cases:** {n_cases}  |  **Mechanisms:** {len(MECHANISMS)}  |  **Levels:** {len(LEVELS)}  |  **Seeds:** {len(SEEDS)}  |  **Total runs:** {len(results)}")
     lines.append("")
 
     # K1-K8 verdicts
@@ -223,7 +247,12 @@ def write_summary_md(results: list[dict], summary: dict, verdicts: dict) -> None
         elif verdict in ("FAIL","INCONCLUSIVE") and overall == "Supported":
             overall = "Inconclusive"
     lines.append("")
+    disc_verdict, disc_detail = verdicts.get("DISCRIMINATION", ("NOT RUN", ""))
+    if disc_verdict != "PASS" and overall == "Supported":
+        overall = "Inconclusive — no baseline separation"
     lines.append(f"**Overall verdict: {overall}**")
+    if disc_verdict != "NOT RUN":
+        lines.append(f"**Baseline separation:** {disc_verdict} — {disc_detail}")
     lines.append("")
 
     # Per-mechanism table at level=0
@@ -267,7 +296,7 @@ def write_summary_md(results: list[dict], summary: dict, verdicts: dict) -> None
     lines.append("1. **Semi-automated ground truth.** Truth labels are human-derived propagation maps")
     lines.append("   (ReferenceInterpreterProvider), not machine-verified ProvSQL traces.")
     lines.append("   See `docs/RESEARCH_LOG.md` Entry R-01.")
-    lines.append("2. **10-case SQL subset.** Results cover PROJECTION, ARITHMETIC, CASE_WHEN, SUM,")
+    lines.append(f"2. **{n_cases}-case SQL subset.** Results cover PROJECTION, ARITHMETIC, CASE_WHEN, SUM,")
     lines.append("   JOIN, COUNT(*), WHERE, COALESCE, SELECT*, CASE_WHEN_all_branches only.")
     lines.append("3. **Mixed granularity not tested.** AQ-4: DATASET and COLUMN level predictions")
     lines.append("   are scored separately per protocol; no cross-granularity cases in this set.")

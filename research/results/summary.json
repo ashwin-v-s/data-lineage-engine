@@ -2437,8 +2437,12 @@
       "recall at levels: [(0, 1.0), (10, 0.8947), (30, 0.7105), (50, 0.5), (70, 0.2895), (90, 0.1053)]"
     ],
     "K8": [
-      "PASS",
-      "proposed_committed_acc=1.0 >= B3=1.0"
+      "INCONCLUSIVE",
+      "proposed_committed_acc=1.0 == B3=1.0 (both perfect \u2014 no separation)"
+    ],
+    "DISCRIMINATION": [
+      "INCONCLUSIVE",
+      "proposed=1.0 vs best baseline B2=1.0 at level 0 \u2014 no baseline separation"
     ]
   }
 }

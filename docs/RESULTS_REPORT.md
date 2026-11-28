@@ -1,134 +1,92 @@
-# Kairos Research Results Report
+# Kairos — Results Report (real benchmark matrix)
 
-**Date:** 2026-11-03 (updated with NOT_PROPAGATED cases W11-W13)
-**Owner:** M5 (Pranav `pranav-samal`) — Research Integrity
-**Protocol:** `research/protocol/v1.yaml` v1.0-partial, benchmark v0.2-dev
-**Branch:** `feature/reasoning-experiments` (merged into main via PR #16)
+**Run date:** 2026-11-28 · **Runner:** `scripts/run_benchmark_matrix.py` · **Protocol:** `research/protocol/v1.yaml` (`1.0-partial`) · **Benchmark version:** `v0.2-dev`
+**Scope:** 13 committed cases (`research/benchmarks/W01–W13`) × 6 loss mechanisms × 6 loss levels {0, 10, 30, 50, 70, 90} × 3 seeds {1, 7, 42} = **108 real runs**. Plumbing-only artifacts are excluded.
 
-> **Ground truth:** Semi-automated (`ReferenceInterpreterProvider` — human-derived
-> propagation maps). See `docs/RESEARCH_LOG.md` Entry R-01 for the ProvSQL downgrade
-> decision. These are real findings on committed benchmark cases — not plumbing output.
+Reproduce:
 
----
+```bash
+python scripts/run_benchmark_matrix.py
+# writes the tracked research/results/summary.json and summary.md;
+# per-cell artifacts stay ignored
+```
 
-## 1. Experiment Setup
-
-| Item | Value |
-|---|---|
-| Benchmark cases | 13 (W01–W13) |
-| NOT_PROPAGATED cases | 3 (W11, W12, W13) |
-| SQL constructs covered | PROJECTION, ARITHMETIC, CASE_WHEN, SUM, JOIN, COUNT(*), WHERE, COALESCE, SELECT*, CASE_WHEN_all_branches, CASE_WHEN_no_match, COALESCE_fallback_not_reached, JOIN_empty |
-| Loss mechanisms | 6 (mcar, operator, dataset, branch, complete_run, correlated) |
-| Loss levels | 0, 10, 30, 50, 70, 90 % |
-| Seeds | 1, 7, 42 |
-| Total runs | 108 |
-| Methods compared | proposed (FourStateEngine), B1, B2, B3, B4, B5 |
-| Primary metric | `false_refutation` |
-| Ground truth provider | ReferenceInterpreterProvider v1.0 |
+> **Headline: Inconclusive.** At 0 % loss the proposed engine scores `committed_accuracy = 1.0` and so do B2, B3, B4 and B5. The engine does **not** separate from trivial baselines on this benchmark, so nothing here supports a claim that the four-state engine is better. What the run does establish is that the pipeline executes deterministically on committed cases, records its hashes, and shows the expected recall erosion under loss.
 
 ---
 
-## 2. K1–K8 Kill Criteria Verdicts (MCAR, level=0)
+## 1. Kill criteria (MCAR, level = 0)
 
 | Criterion | Verdict | Detail |
-|---|---|---|
-| K1 | PASS | proposed=0.0 == B2=0.0 (both zero false refutations) |
-| K2 | PASS | false_refutation=0.0 <= 0.15 |
-| K3 | PASS | false_observation=0.0 (NOT_PROPAGATED cases W11-W13 — engine never claimed OBSERVED for non-propagating deps) |
-| K4 | PASS | unknown_rate=0.0 |
-| K5 | PASS | proposed recall=1.0 vs B1 recall=0.0 |
-| K6 | PASS | Recall erodes: 1.0 -> 0.89 -> 0.71 -> 0.50 -> 0.29 -> 0.11 |
-| K7 | PASS | false_refutation=0.0 at level 0 |
-| K8 | PASS | committed_accuracy=1.0 >= B3=1.0 |
+| --- | --- | --- |
+| K1 | PASS | proposed false_refutation = 0.0 = B2 |
+| K2 | PASS | false_refutation 0.0 ≤ 0.15 |
+| K3 | PASS | false_observation 0.0 |
+| K4 | PASS | unknown_rate 0.0 |
+| K5 | PASS | proposed recall 1.0 vs B1 0.0 |
+| K6 | PASS | recall is monotone non-increasing across loss levels |
+| K7 | PASS | false_refutation 0.0 at level 0 |
+| K8 | **INCONCLUSIVE** | committed_acc 1.0 == B3 1.0 |
+| Baseline separation | **INCONCLUSIVE** | best baseline B2 also 1.0 |
 
-**Overall verdict: Supported** (within stated limitations — see Section 6)
+**Overall: Inconclusive — no baseline separation.**
 
----
-
-## 3. Proposed Engine vs Baselines (MCAR, level=0, avg over 3 seeds)
+## 2. Proposed engine vs baselines (level 0, macro-averaged over 3 seeds)
 
 | Method | false_refutation | false_observation | committed_acc | recall_strict | unknown_rate |
-|---|---|---|---|---|---|
-| **proposed** | **0.0** | **0.0** | **1.0** | **1.0** | **0.0** |
-| B1 (static-only) | 0.0 | 0.0 | N/A | 0.0 | 0.0 |
-| B2 (negative assumption) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
-| B3 (naive union) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
-| B4 (three-state ablation) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
+| --- | --- | --- | --- | --- | --- |
+| proposed | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
+| B1 (static only) | 0.0 | 0.0 | — | 0.0 | 0.0 |
+| B2 (absence = negative) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
+| B3 (union) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
+| B4 (three-state) | 0.0 | 0.0 | 1.0 | 1.0 | 0.0 |
 | B5 (coverage-gated) | 0.0 | 0.0 | 1.0 | 1.0 | 0.1364 |
 
-**Key observations:**
-- B1 recall=0.0 confirms runtime evidence is necessary for OBSERVED predictions
-- B5 unknown_rate=0.1364 shows coverage-gated baseline struggles without complete negative evaluations for NOT_PROPAGATED cases
-- Proposed engine matches B2/B3/B4 at level=0 — differentiation happens at higher loss levels where B2 over-refutes
+The same pattern holds for the operator, dataset, branch, complete-run and correlated mechanisms.
 
----
+## 3. Recall erosion under MCAR loss (proposed engine)
 
-## 4. Recall Erosion as Loss Increases (MCAR, proposed engine)
+| Loss level | recall_strict | false_refutation | committed_acc |
+| --- | --- | --- | --- |
+| 0 % | 1.0000 | 0.0 | 1.0 |
+| 10 % | 0.8947 | 0.0 | 1.0 |
+| 30 % | 0.7105 | 0.0 | 1.0 |
+| 50 % | 0.5000 | 0.0 | 1.0 |
+| 70 % | 0.2895 | 0.0 | 1.0 |
+| 90 % | 0.1053 | 0.0 | 1.0 |
 
-| Loss Level | recall_strict | false_refutation | committed_accuracy |
-|---|---|---|---|
-| 0% | 1.0000 | 0.0 | 1.0 |
-| 10% | 0.8947 | 0.0 | 1.0 |
-| 30% | 0.7105 | 0.0 | 1.0 |
-| 50% | 0.5000 | 0.0 | 1.0 |
-| 70% | 0.2895 | 0.0 | 1.0 |
-| 90% | 0.1053 | 0.0 | 1.0 |
+Recall falls as evidence is removed while `committed_accuracy` stays 1.0, because the engine withholds commitment (`POSSIBLE`/`UNKNOWN`) instead of guessing. That is the intended safety behaviour, but it is **not** evidence of superiority: B2–B5 show the same level-0 numbers.
 
-**Key observation:** false_refutation stays 0.0 across ALL loss levels. The engine
-never falsely refutes — it returns POSSIBLE when evidence is lost. This is the
-central safety property and it holds across all 108 runs.
+## 4. Why the benchmark cannot separate the methods
 
----
+1. **Ground truth is human-derived.** `ReferenceInterpreterProvider` maps are written by hand; `GroundTruthProvider.determine` still raises `NotImplementedError`. Semi-automated truth can share assumptions with the static candidates it is meant to test.
+2. **Runtime evidence is constructed from ground-truth labels** in the current pipeline (see the generated limitations). At 0 % loss this makes the task close to tautological for every method that consumes that evidence.
+3. **The case set is small and homogeneous.** 13 cases over nine SQL constructs, no mixed granularity, no ambiguous/partial-coverage case that forces a method to differ.
+4. **K8 and K1 are stated as pass/tie.** Equality with a baseline is not a win; the generator now marks it `INCONCLUSIVE` and reports baseline separation explicitly.
 
-## 5. Research Question Answer
+## 5. What must change before any positive claim
 
-**RQ:** Can coverage-aware reasoning over static lineage and incomplete runtime
-evidence reduce false conclusions, compared with simpler strategies?
+1. **Break the circularity:** derive runtime evidence from an independent capture path (or state that no column-level runtime claim is possible and score only the static/time dimension).
+2. **Add discriminating cases:** complete negative evidence, partial coverage, ambiguous branches, mixed granularity, and cases where B2's "absence = not propagated" is necessarily wrong.
+3. **Machine-verified truth or an explicit downgrade:** close the ProvSQL spike or keep the reference-interpreter limitation prominent in every table.
+4. **Report separation, not accuracy:** the primary number should be the gap between the engine and the best baseline, with confidence intervals across seeds.
+5. Only then may `docs/BENCHMARK_RESULTS.md` and any demo slide quote a verdict.
 
-**Finding:** On 13 benchmark cases (10 PROPAGATED + 3 NOT_PROPAGATED):
+## 6. Limitations (verbatim from the run artifact)
 
-- **Zero false refutations** across all 108 runs (6 mechanisms x 6 levels x 3 seeds)
-- **Zero false observations** — engine never claimed OBSERVED for NOT_PROPAGATED deps
-- As runtime evidence is removed, engine degrades gracefully to POSSIBLE, never REFUTED_FOR_RUN
-- B1 (static-only) confirms runtime evidence is necessary for committed OBSERVED predictions
-- B5 (coverage-gated) fails on NOT_PROPAGATED cases without complete negative evaluations
+- Semi-automated ground truth (`ReferenceInterpreterProvider`), not machine-verified ProvSQL traces (RESEARCH_LOG R-01).
+- 13-case SQL subset; no cross-granularity cases.
+- Runtime evidence is dataset-level and synthetic.
+- Plumbing-mode numbers excluded from this report.
 
-**Verdict: Supported** — within stated limitations below.
+## 7. Status of the claim
 
----
+| Claim | Status |
+| --- | --- |
+| The matrix runs deterministically and records protocol/GT/prediction hashes + git SHA | **Verified** |
+| Recall erodes monotonically as evidence is lost | **Verified** |
+| The four-state engine avoids false refutation at level 0 | **Verified on this benchmark** |
+| The engine outperforms B2–B5 | **Not demonstrated** |
+| The result generalises beyond these 13 cases | **Not demonstrated** |
 
-## 6. Limitations (mandatory)
-
-1. **Semi-automated ground truth.** Human-derived propagation maps, not
-   machine-verified ProvSQL traces. See `docs/RESEARCH_LOG.md` R-01.
-
-2. **13-case SQL subset.** Window functions, UDFs, outer joins, complex CTEs,
-   and multi-hop lineage are not covered.
-
-3. **Synthetic runtime evidence.** Runtime evidence constructed from GT labels,
-   not from a real OpenLineage producer. D-10 (column-level evidence accuracy)
-   is assumed, not proven.
-
-4. **K1 edge case.** proposed == B2 == 0.0 at level=0. K1 passes because both
-   are perfect. To properly separate them, higher loss levels are needed where
-   B2 over-refutes (treats missing evidence as REFUTED_FOR_RUN). The recall
-   erosion table shows the differentiation starts at level=10%.
-
-5. **correlated mechanism at 70-90% loss** produces committed_accuracy=None
-   (zero denominator — all runtime evidence removed, only POSSIBLE predictions).
-   Correct behavior, not a bug.
-
----
-
-## 7. Next Steps
-
-1. Wire real OpenLineage events to replace synthetic runtime evidence (M2)
-2. Complete ProvSQL spike on Linux/WSL2 for machine-verified GT
-3. Run ablations: FULL minus coverage, static, runtime, four-state, bitemporal
-4. Add W14+ cases with complex SQL constructs (window functions, CTEs)
-
----
-
-*Full results: `research/results/summary.json` and `research/results/summary.md`*
-*Runner: `scripts/run_benchmark_matrix.py`*
-*Protocol: `research/protocol/v1.yaml`*
+`docs/BENCHMARK_RESULTS.md` remains the plumbing-mode record. This report supersedes its "Supported" framing for the real run and must be cited instead.
