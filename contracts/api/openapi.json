@@ -523,6 +523,8 @@
               "sql_file",
               "dbt_manifest",
               "dbt_run_results",
+              "mlflow_run",
+              "rag_trace",
               "postgres_query_log",
               "file_inventory",
               "csv_headers"
@@ -1571,6 +1573,8 @@
               "sql_file",
               "dbt_manifest",
               "dbt_run_results",
+              "mlflow_run",
+              "rag_trace",
               "postgres_query_log",
               "file_inventory",
               "csv_headers"
