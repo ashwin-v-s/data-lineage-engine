@@ -29,14 +29,22 @@ Never use the postgres superuser credential.
 import json
 import os
 import sys
+from pathlib import Path
 
 # --- Configuration -----------------------------------------------------------
 # Point at your running backend
 BASE_URL = os.getenv("KAIROS_API_URL", "http://localhost:8000")
 
 # A valid JWT from your Supabase workspace (get it from the browser DevTools
-# → Application → Local Storage → sb-*-auth-token → access_token)
+# → Application → Local Storage → sb-*-auth-token → access_token,
+# or run: python scripts/get_token.py)
 TOKEN = os.getenv("KAIROS_TEST_USER_TOKEN", "")
+if not TOKEN:
+    # Auto-read from .token file if present
+    _token_file = Path(__file__).resolve().parent.parent / ".token"
+    if _token_file.exists():
+        TOKEN = _token_file.read_text().strip()
+        print(f"Using token from .token file")
 
 # The disposable source to add. Using the Supabase Postgres itself (the
 # five logical databases created in .demo-sources/connections.json, or just
