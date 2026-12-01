@@ -318,10 +318,11 @@ After applying, verify the new tables with
 
 ### 0022_ingest_only_connector_keys.sql
 
-**Status:** pending. Apply this migration before issuing an ingest-only desktop
-connector key. It extends the existing key-scope constraint to allow `ingest`;
-the API still limits that scope to authenticated folder-import preview and
-commit routes.
+**Status:** pending, optional compatibility upgrade. Current application
+versions can issue ingest-only keys on databases with the older read-only
+constraint by storing a reserved internal key-name marker; authentication still
+allows only the folder-import preview and commit routes. Applying this
+migration lets new keys store `ingest` directly in the scopes array.
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0022_ingest_only_connector_keys.sql
