@@ -11,6 +11,7 @@ from backend.app.services.api_keys import hash_secret, is_api_key, key_principal
 from backend.app.settings import supabase_publishable_key, supabase_url
 
 _bearer = HTTPBearer(auto_error=False)
+_LEGACY_INGEST_KEY_PREFIX = "__kairos_ingest_only__:"
 
 
 def supabase_auth_url() -> str | None:
@@ -33,6 +34,15 @@ def _authenticate_api_key(raw_key: str, request: Request) -> dict[str, Any]:
     if not record:
         raise HTTPException(status_code=401, detail="API key is invalid or revoked")
     scopes = tuple(record.get("scopes") or ("read",))
+    if record.get("name", "").startswith(_LEGACY_INGEST_KEY_PREFIX) and scopes == ("read",):
+        # Backward-compatible, still route-limited ingest grant for databases
+        # whose historical CHECK constraint accepts only ['read'].
+        record = {
+            **record,
+            "name": record["name"][len(_LEGACY_INGEST_KEY_PREFIX):],
+            "scopes": ["ingest"],
+        }
+        scopes = ("ingest",)
     if not path_allowed(request.url.path, scopes, request.method):
         if request.method not in ("GET", "HEAD") and "ingest" not in scopes:
             raise HTTPException(status_code=403, detail="API key is read-only")

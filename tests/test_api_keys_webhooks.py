@@ -83,6 +83,11 @@ def _regclass(table: str | None):
     return ("to_regclass", lambda stmts, params: [(table,)])
 
 
+def _scope_constraint(allows_ingest: bool):
+    scopes = "'read', 'ingest'" if allows_ingest else "'read'"
+    return ("pg_get_constraintdef", lambda stmts, params: [(f"CHECK (scopes <@ ARRAY[{scopes}]::text[])",)])
+
+
 def _role(role: str):
     return ("SELECT role", lambda stmts, params: [(role,)])
 
@@ -157,6 +162,7 @@ def test_create_api_key_returns_secret_once_and_stores_only_hash(client, monkeyp
 
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("admin"),
         ("SELECT id::text, revoked_at", lambda stmts, params: []),
         ("INSERT INTO workspace_api_key", insert),
@@ -178,6 +184,7 @@ def test_create_ingest_key_stores_only_ingest_scope(client, monkeypatch):
     created = ("key-ingest", "Kairos Local Connector", "kairos_sk_abc123de", ["ingest"], datetime.now(timezone.utc), None, None)
     conn = _Conn(
         _regclass("workspace_api_key"), _role("admin"),
+        _scope_constraint(True),
         ("SELECT id::text, revoked_at", lambda stmts, params: []),
         ("INSERT INTO workspace_api_key", lambda stmts, params: [created]),
     )
@@ -192,10 +199,31 @@ def test_create_ingest_key_stores_only_ingest_scope(client, monkeypatch):
     assert params[3] == "ingest"
 
 
+def test_create_ingest_key_works_with_legacy_read_only_constraint(client, monkeypatch):
+    internal_name = "__kairos_ingest_only__:Kairos Local Connector"
+    created = ("key-ingest", internal_name, "kairos_sk_abc123de", ["read"], datetime.now(timezone.utc), None, None)
+    conn = _Conn(
+        _regclass("workspace_api_key"), _scope_constraint(False), _role("admin"),
+        ("SELECT id::text, revoked_at", lambda stmts, params: []),
+        ("INSERT INTO workspace_api_key", lambda stmts, params: [created]),
+    )
+    _use_all(monkeypatch, conn, ak, m)
+
+    response = client.post("/api/v1/api-keys", json={"name": "Kairos Local Connector", "scope": "ingest"})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["key"]["name"] == "Kairos Local Connector"
+    assert response.json()["key"]["scopes"] == ["ingest"]
+    sql, params = next((sql, params) for sql, params in conn.cursor_obj.stmts if "INSERT INTO workspace_api_key" in sql)
+    assert params[0] == internal_name
+    assert params[3] == "read"
+
+
 def test_duplicate_active_key_name_conflicts(client, monkeypatch):
     active = ("key-1", None)
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("owner"),
         ("SELECT id::text, revoked_at", lambda stmts, params: [active]),
     )
@@ -214,6 +242,7 @@ def test_revoked_key_name_can_be_replaced_without_reviving_old_secret(client, mo
 
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("owner"),
         ("SELECT id::text, revoked_at", lambda stmts, params: [revoked]),
         ("UPDATE workspace_api_key", update),
@@ -331,7 +360,7 @@ def test_ingest_key_authenticates_folder_preview_route(key_client, monkeypatch, 
 
     monkeypatch.setattr(dbmod, "authenticate_api_key", lambda _secret_hash: {
         "key_id": "key-ingest", "workspace_id": WORKSPACE,
-        "name": "Kairos Local Connector", "scopes": ["ingest"], "last_used_at": None,
+        "name": "__kairos_ingest_only__:Kairos Local Connector", "scopes": ["read"], "last_used_at": None,
     })
 
     class Cursor:
