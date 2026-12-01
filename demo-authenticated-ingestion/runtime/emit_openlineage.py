@@ -69,7 +69,7 @@ def post_events(endpoint: str, secret: str, events: list[dict]) -> list[dict]:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=30) as response:
+            with urlopen(request, timeout=120) as response:
                 outcomes.append(json.loads(response.read().decode("utf-8")))
         except HTTPError as exc:
             detail = exc.read(2048).decode("utf-8", errors="replace")
