@@ -2,7 +2,7 @@
 set -euo pipefail
 
 psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
-  --set=dbt_password="$WAREHOUSE_PASSWORD" \
+  --set=dbt_password="$POSTGRES_PASSWORD" \
   --set=ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE dbt_demo LOGIN PASSWORD :'dbt_password';
 CREATE SCHEMA raw_enterprise AUTHORIZATION dbt_demo;
