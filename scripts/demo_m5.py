@@ -23,6 +23,8 @@ Usage:
 from __future__ import annotations
 
 import sys
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent

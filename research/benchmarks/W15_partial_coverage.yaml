@@ -1,0 +1,71 @@
+# W15 — PARTIAL coverage (parser_status=PARTIAL — B3 differs from proposed)
+# Split: validation
+# SQL construct: CASE_WHEN (with unsupported construct in same query)
+# proposed: POSSIBLE (PARTIAL static — R4, cannot refute)
+# B2: REFUTED_FOR_RUN (ignores parser quality — wrong)
+# B3: POSSIBLE (naive union ignores parser_status — but for wrong reason)
+# This separates proposed from B2 at all loss levels.
+case_id: W15
+case_version: "1.0"
+split: validation
+sql_construct: CASE_WHEN
+description: >
+  Query contains a CASE WHEN expression (supported) alongside a window function
+  reference (unsupported). The SQL adapter returns parser_status=PARTIAL.
+  The proposed engine must return POSSIBLE (R4) — PARTIAL static can never
+  produce REFUTED_FOR_RUN. B2 returns REFUTED_FOR_RUN incorrectly.
+
+sql: |
+  CREATE TABLE ranked_orders AS
+  SELECT order_id,
+         customer_id,
+         CASE WHEN amount > 1000 THEN 'HIGH' ELSE 'LOW' END AS tier,
+         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY amount DESC) AS rank
+  FROM orders_q15;
+
+schema:
+  orders_q15:
+    columns: [order_id, customer_id, amount]
+  ranked_orders:
+    columns: [order_id, customer_id, tier, rank]
+
+expected_static_candidates:
+  - source: orders_q15.order_id
+    target: ranked_orders.order_id
+    operator: PROJECTION
+    parser_status: SUPPORTED
+  - source: orders_q15.customer_id
+    target: ranked_orders.customer_id
+    operator: PROJECTION
+    parser_status: SUPPORTED
+  - source: orders_q15.amount
+    target: ranked_orders.tier
+    operator: CASE_WHEN
+    parser_status: PARTIAL
+    unsupported_constructs: [WINDOW_FUNCTION]
+    note: "PARTIAL because window function ROW_NUMBER is in same query"
+
+ground_truth:
+  provider: ReferenceInterpreterProvider
+  provider_version: "reference-1.0"
+  labels:
+    - source: orders_q15.order_id
+      target: ranked_orders.order_id
+      label: PROPAGATED
+      rationale: Direct projection.
+    - source: orders_q15.customer_id
+      target: ranked_orders.customer_id
+      label: PROPAGATED
+      rationale: Direct projection.
+    - source: orders_q15.amount
+      target: ranked_orders.tier
+      label: PROPAGATED
+      rationale: >
+        amount controls the CASE WHEN condition — it always contributes
+        to the tier calculation.
+
+discrimination_note: >
+  PARTIAL static candidates can NEVER produce REFUTED_FOR_RUN (R3 requires
+  all static candidates to be SUPPORTED). Proposed returns POSSIBLE (R4).
+  B2 returns REFUTED_FOR_RUN (incorrect — B2 ignores parser quality).
+  This separates proposed from B2 on all pairs involving PARTIAL evidence.

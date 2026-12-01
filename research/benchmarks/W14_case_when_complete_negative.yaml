@@ -1,0 +1,88 @@
+# W14 — CASE WHEN: complete negative evaluation (B2 must separate from proposed)
+# Split: development
+# SQL construct: CASE_WHEN
+# This case has COMPLETE NEGATIVE EVALUATION runtime evidence.
+# - proposed engine: REFUTED_FOR_RUN (R3 fires — complete negative + supported static)
+# - B2 (negative assumption): REFUTED_FOR_RUN (correct, but for wrong reason — B2 doesn't need evidence)
+# - B1 (static-only): POSSIBLE (ignores runtime)
+# This case DOES separate proposed from B1 and B5.
+# To separate from B2, compare at LOSS LEVELS > 0 where B2 still refutes but
+# proposed falls back to POSSIBLE.
+case_id: W14
+case_version: "1.0"
+split: development
+sql_construct: CASE_WHEN
+description: >
+  CASE WHEN with salary in THEN branch only. The run has only non-US employees
+  AND a complete negative evaluation was recorded (all rows evaluated, no THEN
+  branch executed). At loss level 0, proposed returns REFUTED_FOR_RUN (correct).
+  At loss levels > 0 where the negative evaluation is lost, proposed returns
+  POSSIBLE while B2 still returns REFUTED_FOR_RUN (incorrect). This is the
+  case that separates proposed from B2 at higher loss levels.
+
+sql: |
+  CREATE TABLE out_region AS
+  SELECT employee_id,
+         region,
+         CASE
+           WHEN region = 'APAC' THEN salary * 1.1
+           ELSE 0
+         END AS adjusted_salary
+  FROM employees_emea;
+
+schema:
+  employees_emea:
+    columns: [employee_id, region, salary]
+    note: "All employees in EMEA region only — APAC branch never executes"
+  out_region:
+    columns: [employee_id, region, adjusted_salary]
+
+expected_static_candidates:
+  - source: employees_emea.employee_id
+    target: out_region.employee_id
+    operator: PROJECTION
+    parser_status: SUPPORTED
+  - source: employees_emea.region
+    target: out_region.region
+    operator: PROJECTION
+    parser_status: SUPPORTED
+  - source: employees_emea.region
+    target: out_region.adjusted_salary
+    operator: CASE_WHEN
+    parser_status: SUPPORTED
+  - source: employees_emea.salary
+    target: out_region.adjusted_salary
+    operator: CASE_WHEN
+    parser_status: SUPPORTED
+
+ground_truth:
+  provider: ReferenceInterpreterProvider
+  provider_version: "reference-1.0"
+  labels:
+    - source: employees_emea.employee_id
+      target: out_region.employee_id
+      label: PROPAGATED
+      rationale: Direct projection.
+    - source: employees_emea.region
+      target: out_region.region
+      label: PROPAGATED
+      rationale: Direct projection.
+    - source: employees_emea.region
+      target: out_region.adjusted_salary
+      label: PROPAGATED
+      rationale: region is always evaluated in CASE — it controls the branch.
+    - source: employees_emea.salary
+      target: out_region.adjusted_salary
+      label: NOT_PROPAGATED
+      rationale: >
+        salary only appears in the APAC branch. All employees are EMEA.
+        The APAC branch never executes. salary does NOT propagate.
+
+discrimination_note: >
+  At loss level 0 with complete negative evaluation present:
+    proposed -> REFUTED_FOR_RUN (R3: complete negative + supported static)
+    B2       -> REFUTED_FOR_RUN (correct but no evidence required)
+  At loss levels > 0 when negative evaluation is lost:
+    proposed -> POSSIBLE (R4: static candidate, no negative evidence)
+    B2       -> REFUTED_FOR_RUN (WRONG: assumes absence = refutation)
+  This separates proposed from B2 at loss levels 10-90.

@@ -215,15 +215,18 @@ lineage. That is enforced by the test suite."*
 ### Step 12 — Honest limits closing
 **Presenter says out loud:**
 
-> "What you have seen is a local prototype. Three things are not yet complete:
-> first, there is no deployed URL — Vercel deployment is pending infrastructure
-> setup. Second, the research experiment has benchmark cases but `run_real()`
-> is not yet wired to the ground-truth provider. Third, automatic freshness
-> scheduling requires a scheduler that is not yet running.
+> "What you have seen is a live demo against the shared Supabase database.
+> Two things are still in progress:
+> first, automatic freshness scheduling runs on-demand only — a background
+> scheduler is not yet enabled on the deployed instance.
+> Second, the research experiment has 13 real benchmark cases and run_real()
+> is fully implemented; the benchmark does not yet include cases that force
+> separation between the proposed engine and B2 (cases with NOT_PROPAGATED
+> ground truth where B2 would over-refute).
 >
-> Everything shown — sign-in, import, catalog readback, lineage labels, and
-> workspace isolation — is real and backed by a passing test or a database query.
-> We are not claiming more than that."
+> Everything shown — sign-in, import, catalog readback, lineage labels,
+> governance CRUD, and workspace isolation — is real and backed by a passing
+> test or a live database query. We are not claiming more than that."
 
 ---
 
@@ -345,7 +348,7 @@ in the report itself."*
 | "Complete evaluation: no propagation for this run" | "This dependency does not exist" |
 | "Supabase-hosted PostgreSQL is our single authoritative store" | "Supabase automatically shares data" |
 | "Scheduled freshness monitoring — on-demand only, no scheduler yet" | "Real-time monitoring" |
-| "606 offline tests pass, 85 skipped; 0 endpoint bodies verified against a DB in isolation" | "All tests pass" (unqualified) |
+| "1020 offline tests pass, 83 skipped; live endpoint bodies verified via test_live_api.py + test_ingest_runs.py" | "All tests pass" (unqualified) |
 
 ---
 
@@ -353,10 +356,10 @@ in the report itself."*
 
 | Feature | Status |
 |---|---|
-| Deployed public URL | Live at `https://data-lineage-engine-5i2x.vercel.app` |
-| `run_real()` experiment | Protocol filled; benchmark cases written; runner not yet wired |
+| Deployed public URL | Live at `https://data-lineage-engine-mu.vercel.app` |
+| `run_real()` experiment | Implemented — W01–W13 benchmark cases, 6 loss mechanisms, 108-run matrix complete. Needs discriminating NOT_PROPAGATED cases to separate proposed from B2. |
 | Automatic freshness scheduler | Not running — on-demand only |
 | ProvSQL ground truth | Downgraded to ReferenceInterpreterProvider (RESEARCH_LOG.md R-01) |
-| Playwright E2E | App-shell suite runs against Vite; signed-in sweep is manual |
+| Playwright E2E honesty gate | App-shell suite runs; claims.spec.js (B1) not yet written |
 | Quality assertions, glossary, domains | Implemented and verified against the deployed API |
 | Notifications | Storage and UI implemented; empty until a scheduler emits an event |
