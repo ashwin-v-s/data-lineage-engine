@@ -5,7 +5,7 @@
   const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
   const MAX_INGEST_FILE_BYTES = 512 * 1024;
   const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
-  const SUPPORTED = new Set(['.sql', '.json', '.yml', '.yaml', '.md', '.csv']);
+  const MAX_BUNDLE_JSON_BYTES = 850_000;
   const ignoredDirectories = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__']);
   const $ = (selector) => document.querySelector(selector);
   const chooseButton = $('#chooseFolderButton');
@@ -13,14 +13,15 @@
   const list = $('#folderFileList');
   const preview = $('#folderFilePreview');
   const previewButton = $('#previewLocalFileButton');
-  const ingestButton = $('#ingestLocalFileButton');
-  const inventoryButton = $('#importFolderInventoryButton');
+  const previewFolderButton = $('#previewFolderButton');
+  const ingestButton = $('#ingestFolderButton');
   if (!chooseButton || !status || !list) return;
 
   let rootHandle = null;
   let files = [];
   let selectedPath = '';
   let selectedFile = null;
+  let previewedFolderBundle = null;
   let busy = false;
 
   const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
@@ -44,8 +45,8 @@
     busy = value;
     chooseButton.disabled = value;
     previewButton.disabled = value || !selectedFile;
-    ingestButton.disabled = value || !selectedFile || !selectedFile.supported;
-    inventoryButton.disabled = value || !rootHandle || !files.length;
+    if (previewFolderButton) previewFolderButton.disabled = value || !rootHandle || !files.length;
+    ingestButton.disabled = value || !rootHandle || !files.length;
   };
 
   async function walk(directory, prefix = '') {
@@ -58,7 +59,7 @@
       }
       const path = prefix ? `${prefix}/${name}` : name;
       const file = await handle.getFile();
-      entries.push({ path, handle, file, size_bytes: file.size, modified_at: file.lastModified ? new Date(file.lastModified).toISOString() : null, format: extension(path).slice(1) || 'unknown', supported: SUPPORTED.has(extension(path)) });
+      entries.push({ path, handle, file, size_bytes: file.size, modified_at: file.lastModified ? new Date(file.lastModified).toISOString() : null, format: extension(path).slice(1) || 'unknown' });
       if (entries.length > MAX_FILES) throw new Error(`This folder has more than ${MAX_FILES} files. Select a smaller project folder.`);
     }
     return entries;
@@ -87,6 +88,7 @@
       setBusy(true);
       status.textContent = `Scanning the selected folder “${rootHandle.name}”…`;
       files = await walk(rootHandle);
+      previewedFolderBundle = null;
       let total = 0;
       for (const entry of files) {
         total += entry.size_bytes;
@@ -104,8 +106,7 @@
       selectedFile = null;
       preview.hidden = true;
       renderList();
-      const supported = files.filter((entry) => entry.supported).length;
-      status.textContent = `Scanned ${files.length} files in “${rootHandle.name}”; ${supported} have supported extensions. Files are still on this computer. Nothing has been uploaded.`;
+      status.textContent = `Scanned ${files.length} files in “${rootHandle.name}”. The entire folder is ready to preview or ingest as one batch. Nothing has been uploaded.`;
     } catch (error) {
       if (error?.name !== 'AbortError') status.textContent = `Folder scan failed: ${error.message || 'The selected folder could not be read.'}`;
     } finally {
@@ -186,7 +187,7 @@
       throw new Error(describeFailure(previewResult.detail, `Preview failed (${previewResponse.status}).`));
     }
     if (!previewResult.commit_ready) throw new Error(previewResult.commit_blocker || 'Import storage is not installed.');
-    status.textContent = `Preview found ${previewResult.preview.assets} asset(s). Saving selected file evidence…`;
+    status.textContent = `Preview found ${previewResult.preview.assets} asset(s) and ${previewResult.preview.relationships} relationship(s). Saving the complete batch…`;
     const response = await fetch('/api/v1/ingest/commit', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...common, idempotency_key: crypto.randomUUID() }), credentials: 'same-origin',
@@ -198,71 +199,63 @@
     return result;
   }
 
-  async function ingestSelected() {
-    if (!selectedFile || !rootHandle) return;
+  async function readFolderBundle() {
+    const bundleFiles = [];
+    for (const entry of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+      if (entry.size_bytes > MAX_INGEST_FILE_BYTES) throw new Error(`${entry.path} exceeds the ${formatBytes(MAX_INGEST_FILE_BYTES)} per-file limit. No files were uploaded; choose a smaller folder.`);
+      const bytes = await entry.file.arrayBuffer();
+      let content = '';
+      let binary = false;
+      try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch (_) { binary = true; }
+      bundleFiles.push({ path: entry.path, content, binary, size_bytes: entry.size_bytes, sha256: entry.sha256 || null });
+    }
+    const content = { files: bundleFiles };
+    const encoded = JSON.stringify({ kind: 'folder_bundle', filename: rootHandle.name, content });
+    if (new TextEncoder().encode(encoded).length > MAX_BUNDLE_JSON_BYTES) {
+      throw new Error(`The combined folder request exceeds ${formatBytes(MAX_BUNDLE_JSON_BYTES)}. No files were uploaded; choose a smaller folder.`);
+    }
+    return content;
+  }
+
+  async function previewFolder() {
+    if (!rootHandle || !files.length) return;
     setBusy(true);
     try {
-      if (!selectedFile.supported) throw new Error('Choose a .sql, .json, .yml, .yaml, .md, or .csv file.');
-      if (selectedFile.size_bytes > MAX_INGEST_FILE_BYTES) throw new Error(`Files larger than ${formatBytes(MAX_INGEST_FILE_BYTES)} cannot be ingested in this demo because the authenticated API request has a size cap.`);
-      const content = await selectedFile.file.text();
-      let kind = 'metadata_graph';
-      let payload;
-      if (selectedFile.format === 'sql') {
-        kind = 'sql_file';
-        payload = content;
-      } else if (selectedFile.format === 'json') {
-        try {
-          const parsed = JSON.parse(content);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            if (Array.isArray(parsed.files) && !Array.isArray(parsed.assets)) {
-              kind = 'file_inventory';
-              payload = parsed;
-            } else if (parsed.contract_version === 'kairos.ingest.v1' || Array.isArray(parsed.assets)) {
-              kind = 'metadata_graph';
-              payload = parsed;
-              if (!payload.contract_version) payload.contract_version = 'kairos.ingest.v1';
-            } else if (parsed.nodes && parsed.sources) {
-              kind = 'dbt_manifest';
-              payload = parsed;
-            } else {
-              payload = makeFileGraph(selectedFile, content);
-            }
-          } else {
-            payload = makeFileGraph(selectedFile, content);
-          }
-        } catch (_) {
-          payload = makeFileGraph(selectedFile, content);
-        }
-      } else if (selectedFile.format === 'csv') {
-        kind = 'csv_headers';
-        payload = content;
-      } else {
-        payload = makeFileGraph(selectedFile, content);
-      }
-      const result = await postPreviewAndCommit(kind, selectedFile.path, payload);
-      status.textContent = `Imported ${selectedFile.path} into this workspace (${result.summary.persisted_assets} asset(s), ${result.summary.persisted_relationships || 0} relationship(s)). The original content is retained in the import's raw evidence.`;
-      document.dispatchEvent(new CustomEvent('kairos:local-file-imported', { detail: { importId: result.import_id, path: selectedFile.path } }));
+      const content = await readFolderBundle();
+      const response = await fetch('/api/v1/ingest/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'folder_bundle', filename: rootHandle.name, content }), credentials: 'same-origin',
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(describeFailure(result.detail, `Folder preview failed (${response.status}).`));
+      if (!result.commit_ready) throw new Error(result.commit_blocker || 'Import storage is not installed.');
+      previewedFolderBundle = content;
+      const warnings = result.preview.warnings || [];
+      preview.hidden = false;
+      preview.innerHTML = `<h3>${escapeHtml(rootHandle.name)} · ${files.length} files</h3><p>Combined preview: ${Number(result.preview.assets)} assets, ${Number(result.preview.relationships)} declared relationships${result.preview.dbt_runs?`, and ${Number(result.preview.dbt_runs)} dbt run artifact(s)`:``}.</p><pre class="folder-preview-content">${files.map((entry) => `${escapeHtml(entry.path)} · ${formatBytes(entry.size_bytes)} · ${escapeHtml(entry.format.toUpperCase())}`).join('\n')}</pre>${warnings.length ? `<ul class="preview-issues">${warnings.map((warning) => `<li class="warning">${escapeHtml(warning.message)}</li>`).join('')}</ul>` : '<p>All files passed adapter validation. Nothing has been committed yet.</p>'}`;
+      status.textContent = `Preview passed for all ${files.length} files. Ingest entire folder commits them together.`;
     } catch (error) {
-      status.textContent = `File ingestion failed: ${error.message || 'Unknown server error.'} No fixture data was substituted.`;
+      previewedFolderBundle = null;
+      status.textContent = `Folder preview failed: ${error.message || 'Unknown server error.'} Nothing was committed.`;
     } finally {
       setBusy(false);
     }
   }
 
-  async function importInventory() {
+  async function ingestFolder() {
     if (!rootHandle || !files.length) return;
     setBusy(true);
     try {
-      const inventory = {
-        source_system: 'local_folder',
-        source_revision: new Date().toISOString(),
-        files: files.map(({ path, size_bytes, modified_at, format, sha256 }) => ({ path, size_bytes, modified_at, format, sha256: sha256 || null })),
-      };
-      const result = await postPreviewAndCommit('file_inventory', `${rootHandle.name}-inventory.json`, inventory);
-      status.textContent = `Imported folder inventory: ${files.length} files from “${rootHandle.name}”. Inventory records paths and metadata; it does not infer data lineage.`;
+      const content = previewedFolderBundle || await readFolderBundle();
+      preview.hidden = true;
+      const result = await postPreviewAndCommit('folder_bundle', rootHandle.name, content);
+      status.textContent = `Imported all ${files.length} files from “${rootHandle.name}” together (${result.summary.persisted_assets} assets, ${result.summary.persisted_relationships || 0} relationships${result.summary.persisted_dbt_runs?`, ${result.summary.persisted_dbt_runs} dbt run(s)`:``}) in one atomic batch.`;
+      previewedFolderBundle = null;
       document.dispatchEvent(new CustomEvent('kairos:local-folder-imported', { detail: { importId: result.import_id, files: files.length } }));
     } catch (error) {
-      status.textContent = `Folder inventory import failed: ${error.message || 'Unknown server error.'}`;
+      previewedFolderBundle = null;
+      status.textContent = `Folder batch failed: ${error.message || 'Unknown server error.'} No partial batch was committed.`;
     } finally {
       setBusy(false);
     }
@@ -275,6 +268,6 @@
     if (button) selectFile(button.dataset.folderPath);
   });
   previewButton.addEventListener('click', previewSelected);
-  ingestButton.addEventListener('click', ingestSelected);
-  inventoryButton.addEventListener('click', importInventory);
+  previewFolderButton?.addEventListener('click', previewFolder);
+  ingestButton.addEventListener('click', ingestFolder);
 })();

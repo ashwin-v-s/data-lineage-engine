@@ -189,6 +189,23 @@ def catalog_snapshot(
                        d.asset_type, d.created_at,
                        d.owner_name, d.owner_id::text AS owner_id,
                        d.steward_name, d.description, d.tags,
+                       COALESCE(
+                           to_jsonb(d)->'source_metadata',
+                           (
+                               SELECT imported.asset->'metadata'
+                               FROM raw_event re
+                               CROSS JOIN LATERAL jsonb_array_elements(
+                                   CASE WHEN jsonb_typeof(re.payload->'assets') = 'array'
+                                        THEN re.payload->'assets' ELSE '[]'::jsonb END
+                               ) AS imported(asset)
+                               WHERE re.source_system IN ('upload', 'github')
+                                 AND imported.asset->>'namespace' = d.namespace
+                                 AND imported.asset->>'name' = d.name
+                               ORDER BY re.ingestion_time DESC
+                               LIMIT 1
+                           ),
+                           '{}'::jsonb
+                       ) AS source_metadata,
                        COUNT(DISTINCT cr.id)::int AS column_count
                 FROM dataset d
                 LEFT JOIN column_record cr ON cr.dataset_id = d.id
@@ -225,7 +242,7 @@ def catalog_snapshot(
             cur.execute("""
                 SELECT er.run_id, er.status, er.started_at, er.completed_at, j.name AS job_name,
                        j.namespace AS environment_name,
-                       COALESCE((
+                       GREATEST(COALESCE((
                            SELECT COUNT(DISTINCT touched.dataset_id)::int
                            FROM evidence ev
                            CROSS JOIN LATERAL (
@@ -233,11 +250,32 @@ def catalog_snapshot(
                            ) AS touched(dataset_id)
                            WHERE ev.run_id = er.run_id
                              AND touched.dataset_id IS NOT NULL
-                       ), 0) AS asset_count,
+                       ), 0), COALESCE((
+                           SELECT COUNT(DISTINCT result->>'unique_id')::int
+                           FROM raw_event re
+                           CROSS JOIN LATERAL jsonb_array_elements(
+                               CASE WHEN jsonb_typeof(re.payload->'dbt_run_results') = 'array'
+                                    THEN re.payload->'dbt_run_results' ELSE '[]'::jsonb END
+                           ) artifact
+                           CROSS JOIN LATERAL jsonb_array_elements(
+                               CASE WHEN jsonb_typeof(artifact->'results') = 'array'
+                                    THEN artifact->'results' ELSE '[]'::jsonb END
+                           ) result
+                           WHERE artifact->>'invocation_id' = er.run_id
+                             AND result->>'resource_type' IN ('model', 'seed', 'snapshot')
+                       ), 0)) AS asset_count,
                        COALESCE((
                            SELECT COUNT(*)::int
                            FROM raw_event re
                            WHERE re.payload -> 'run' ->> 'runId' = er.run_id
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM jsonb_array_elements(
+                                      CASE WHEN jsonb_typeof(re.payload->'dbt_run_results') = 'array'
+                                           THEN re.payload->'dbt_run_results' ELSE '[]'::jsonb END
+                                  ) artifact
+                                  WHERE artifact->>'invocation_id' = er.run_id
+                              )
                        ), 0) AS event_count
                 FROM execution_run er JOIN job j ON j.id = er.job_id
                 ORDER BY er.started_at DESC NULLS LAST LIMIT 100
@@ -431,8 +469,11 @@ def catalog_snapshot(
                 "is_pii": pii_by_asset.get(str(asset["id"]), {}).get("is_pii"),
                 "sensitivity_classification": pii_by_asset.get(str(asset["id"]), {}).get("classification"),
                 "metadata": {
+                    **(asset.get("source_metadata") or {}),
                     "source_system": asset.get("source_system"),
-                    "owner": asset.get("owner_name"),
+                    "owner": (asset.get("source_metadata") or {}).get("owner") or asset.get("owner_name"),
+                    "declared_owner": (asset.get("source_metadata") or {}).get("owner"),
+                    "assigned_owner": asset.get("owner_name"),
                     "steward": asset.get("steward_name"),
                     "description": asset.get("description"),
                     "tags": list(asset.get("tags") or []),

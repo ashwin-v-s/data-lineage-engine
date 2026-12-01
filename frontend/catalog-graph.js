@@ -54,7 +54,7 @@
         rows: '—',
         columns: Number(record.column_count) || 0,
         quality: null,
-        owner: String(record.owner_name || 'Unassigned'),
+        owner: String(record.owner_name || record.metadata?.owner?.name || record.metadata?.owner || 'Unassigned'),
         path: path,
         description: String(record.description || ''),
         is_pii: record.is_pii === undefined ? null : record.is_pii,
