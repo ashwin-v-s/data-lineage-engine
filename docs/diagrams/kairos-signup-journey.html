@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kairos · from signing up to reading lineage</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:  #f5f5f5;
+      --color-ink:    #2d3142;
+      --color-muted:  #4f5d75;
+      --font-sans:    'Geist', system-ui, sans-serif;
+      --font-serif:   'Instrument Serif', serif;
+      --font-mono:    'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 1180px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    /* Motion layer. The source file is the complete static frame; only a page
+       that has bound its controls adds .motion-ready and starts hiding items. */
+    :root {
+      --motion-fast: 160ms;
+      --motion-step: 480ms;
+      --motion-hold: 720ms;
+      --motion-ease: cubic-bezier(.2,.8,.2,1);
+    }
+    [data-motion-root] { max-width: 100%; min-width: 0; }
+    .motion-ready [data-motion-item] {
+      opacity: .12;
+      transform: translateY(8px);
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: opacity var(--motion-step) var(--motion-ease),
+                  transform var(--motion-step) var(--motion-ease),
+                  filter var(--motion-step) var(--motion-ease);
+    }
+    .motion-ready [data-motion-item].is-visible,
+    .motion-ready[data-frame="end"] [data-motion-item],
+    .motion-ready[data-frame="static"] [data-motion-item] {
+      opacity: 1;
+      transform: none;
+    }
+    .motion-ready [data-motion-item].is-current {
+      filter: drop-shadow(0 4px 10px rgba(45,49,66,0.18));
+    }
+    /* The step on screen is outlined, so the panel and the node agree. */
+    .motion-ready [data-motion-item].is-current > rect.node {
+      stroke: #bf4520;
+      stroke-width: 1.8;
+    }
+    [data-motion-controls] {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 1.25rem;
+      padding-top: 1rem;
+      border-top: 1px solid rgba(45,49,66,0.12);
+    }
+    .motion-ready [data-motion-controls] { display: flex; }
+    [data-motion-controls][hidden] { display: none !important; }
+    [data-motion-controls] button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 12px;
+      border: 1px solid var(--color-muted);
+      border-radius: 4px;
+      color: var(--color-ink);
+      background: var(--color-paper);
+      font: 600 12px/1 var(--font-sans);
+      cursor: pointer;
+    }
+    [data-motion-controls] button:hover { border-color: #bf4520; }
+    [data-motion-controls] button:focus-visible { outline: 3px solid #bf4520; outline-offset: 2px; }
+    [data-motion-controls] button:disabled { cursor: not-allowed; opacity: .45; }
+    .keyboard-help { color: var(--color-muted); font: 500 11px/1.4 var(--font-mono); }
+    [data-motion-status-visible] {
+      margin-left: auto;
+      color: var(--color-muted);
+      font: 500 12px/1.4 var(--font-mono);
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0,0,0,0);
+      white-space: nowrap;
+      border: 0;
+    }
+    noscript p { margin: 12px 0 0; color: var(--color-muted); font: 500 12px/1.4 var(--font-mono); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .001ms !important;
+      }
+      [data-motion-item] { opacity: 1 !important; transform: none !important; }
+      [data-motion-decorative] { display: none !important; }
+      [data-motion-controls] { display: none !important; }
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+      [data-motion-controls], [data-motion-decorative] { display: none !important; }
+      [data-motion-item] {
+        opacity: 1 !important;
+        transform: none !important;
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+
+    /* Level stage. One panel at a time: the controller publishes the step it
+       is on as data-step-current on the root, CSS opens that panel and closes
+       the one before it. No second script, and every panel stays complete
+       without JavaScript. */
+    .notes { margin-top: 2rem; }
+    .notes-title { font-family: var(--font-serif); font-weight: 400; font-size: 1.15rem;
+      letter-spacing: -0.01em; margin-bottom: 0.35rem; }
+    .notes-lede { font-size: 0.86rem; line-height: 1.5; color: var(--color-muted);
+      max-width: 72ch; margin-bottom: 0.9rem; }
+
+    /* Level rail: one tick per step, filled up to the level on screen. */
+    .deck-ticks { list-style: none; display: flex; gap: 5px; margin: 0 0 0.9rem; padding: 0; }
+    .deck-ticks li { flex: 1; height: 3px; background: rgba(45,49,66,0.14);
+      position: relative; overflow: hidden; }
+    .deck-ticks li::after { content: ""; position: absolute; inset: 0; background: #bf4520;
+      transform: scaleX(0); transform-origin: left; transition: transform 300ms var(--motion-ease); }
+
+    /* One cell, many panels: a closed panel keeps its place and takes no room. */
+    .note-list { list-style: none; display: grid; grid-template-areas: "level";
+      grid-template-columns: 1fr; }
+    .note { grid-area: level; position: relative; background: #ffffff;
+      border: 1px solid rgba(45,49,66,0.16); padding: 0.95rem 3.2rem 1rem 1.35rem;
+      opacity: 0; visibility: hidden; pointer-events: none;
+      transform: translateY(10px) scale(0.995);
+      transition: opacity 240ms var(--motion-ease), transform 320ms var(--motion-ease),
+                  visibility 0s linear 320ms; }
+    .note::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px;
+      background: #bf4520; transform: scaleY(0); transform-origin: top;
+      transition: transform 280ms var(--motion-ease) 80ms; }
+    .note::after { content: attr(data-level); position: absolute; top: 1rem; right: 1.15rem;
+      font-family: var(--font-mono); font-size: 0.6rem; font-weight: 500;
+      letter-spacing: 0.12em; color: #9aa2b4; }
+    .note-k { margin-bottom: 0.45rem; font-family: var(--font-mono); font-size: 0.62rem;
+      font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: #5a6580; }
+    .note-k span { color: var(--color-ink); letter-spacing: 0.05em; }
+    .note-points { list-style: none; margin: 0; padding: 0; display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 1.4rem; }
+    .note-points li { position: relative; padding-left: 0.8rem; margin-bottom: 0.28rem;
+      font-size: 0.83rem; line-height: 1.45; color: var(--color-ink); }
+    .note-points li::before { content: ""; position: absolute; left: 0; top: 0.58em;
+      width: 4px; height: 4px; background: #bf4520; opacity: 0.7; }
+
+    /* Opening level: the panel arrives just after its nodes light up. */
+    [data-motion-root][data-step-current="1"] [data-step-note="1"],
+    [data-motion-root][data-step-current="2"] [data-step-note="2"],
+    [data-motion-root][data-step-current="3"] [data-step-note="3"],
+    [data-motion-root][data-step-current="4"] [data-step-note="4"],
+    [data-motion-root][data-step-current="5"] [data-step-note="5"],
+    [data-motion-root][data-step-current="6"] [data-step-note="6"],
+    [data-motion-root][data-step-current="7"] [data-step-note="7"],
+    [data-motion-root][data-step-current="8"] [data-step-note="8"] {
+      opacity: 1; visibility: visible; pointer-events: auto; transform: none;
+      transition-delay: 90ms, 90ms, 0s;
+    }
+    [data-motion-root][data-step-current="1"] [data-step-note="1"]::before,
+    [data-motion-root][data-step-current="2"] [data-step-note="2"]::before,
+    [data-motion-root][data-step-current="3"] [data-step-note="3"]::before,
+    [data-motion-root][data-step-current="4"] [data-step-note="4"]::before,
+    [data-motion-root][data-step-current="5"] [data-step-note="5"]::before,
+    [data-motion-root][data-step-current="6"] [data-step-note="6"]::before,
+    [data-motion-root][data-step-current="7"] [data-step-note="7"]::before,
+    [data-motion-root][data-step-current="8"] [data-step-note="8"]::before { transform: scaleY(1); }
+
+    /* Each claim pops in under the level title, one after another. */
+    @keyframes point-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    [data-motion-root][data-step-current="1"] [data-step-note="1"] .note-points li,
+    [data-motion-root][data-step-current="2"] [data-step-note="2"] .note-points li,
+    [data-motion-root][data-step-current="3"] [data-step-note="3"] .note-points li,
+    [data-motion-root][data-step-current="4"] [data-step-note="4"] .note-points li,
+    [data-motion-root][data-step-current="5"] [data-step-note="5"] .note-points li,
+    [data-motion-root][data-step-current="6"] [data-step-note="6"] .note-points li,
+    [data-motion-root][data-step-current="7"] [data-step-note="7"] .note-points li,
+    [data-motion-root][data-step-current="8"] [data-step-note="8"] .note-points li {
+      animation: point-pop 300ms var(--motion-ease) both;
+      animation-delay: calc(var(--n, 0) * 70ms);
+    }
+    [data-motion-root][data-step-current="1"] .deck-ticks li:nth-child(-n+1)::after,
+    [data-motion-root][data-step-current="2"] .deck-ticks li:nth-child(-n+2)::after,
+    [data-motion-root][data-step-current="3"] .deck-ticks li:nth-child(-n+3)::after,
+    [data-motion-root][data-step-current="4"] .deck-ticks li:nth-child(-n+4)::after,
+    [data-motion-root][data-step-current="5"] .deck-ticks li:nth-child(-n+5)::after,
+    [data-motion-root][data-step-current="6"] .deck-ticks li:nth-child(-n+6)::after,
+    [data-motion-root][data-step-current="7"] .deck-ticks li:nth-child(-n+7)::after,
+    [data-motion-root][data-step-current="8"] .deck-ticks li:nth-child(-n+8)::after { transform: scaleX(1); }
+
+    /* Without motion there is no stepping, so every level opens at once. */
+    [data-motion-root][data-frame="static"] .note-list { display: flex; flex-direction: column;
+      gap: 1px; background: rgba(45,49,66,0.12); }
+    [data-motion-root][data-frame="static"] .note { grid-area: auto; opacity: 1;
+      visibility: visible; pointer-events: auto; transform: none; border: 0; }
+    [data-motion-root][data-frame="static"] .note::before { transform: scaleY(1); }
+    @media (prefers-reduced-motion: reduce) {
+      .note, .note::before { transition: none; }
+      .note-points li { animation: none !important; }
+      .deck-ticks li::after { transition: none; }
+    }
+    @media print {
+      .deck-ticks { display: none; }
+      .note-list { display: block; }
+      .note { grid-area: auto; opacity: 1; visibility: visible; transform: none;
+        border: 0; border-top: 1px solid rgba(45,49,66,0.16); }
+      .note::before, .note::after { display: none; }
+      .note-points li { animation: none !important; }
+    }
+    .atlas-back { display: inline-flex; align-items: center; gap: 0.4rem; margin-bottom: 1rem;
+      font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--color-muted); text-decoration: none;
+      border-bottom: 1px solid rgba(191,69,32,0.35); padding: 0.3rem 0 0.22rem; }
+    .atlas-back:hover { color: #bf4520; border-bottom-color: #bf4520; }
+    .atlas-back:focus-visible { outline: 2px solid #bf4520; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main class="frame" data-motion-root data-motion-mode="reveal" data-step-count="8" data-step-current="8" data-frame="static" data-static-frame="complete">
+    <a class="atlas-back" href="index.html">← all diagrams</a>
+    <p class="eyebrow">Architecture · Kairos</p>
+    <h1>Kairos · the first afternoon: sign up, connect a database, read lineage</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1240 540" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kairos-journey-title kairos-journey-desc">
+        <title id="kairos-journey-title">Kairos · from signing up to reading lineage</title>
+        <desc id="kairos-journey-desc">An eight-stage user journey in three lanes. The browser signs up through Supabase Auth; the first API call verifies the token and provisions a personal workspace; the sources form posts encrypted connection details stored as CONFIGURED; testing proves the database role is read-only; preview parses the schema without writing; sync commits datasets and columns under an idempotency key; the catalog lists rows but no lineage edges; reading lineage filters by both clocks and aggregates state per request.</desc>
+
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- lane labels -->
+        
+        
+        
+
+        <!-- stage spine -->
+        
+        
+
+        <!-- stage attachments -->
+        
+
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+
+        <g data-motion-item data-step="1" aria-label="Sign up through Supabase Auth"><text x="24" y="140" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">YOU · BROWSER</text><path d="M 230 287 V 172 M 361 287 V 268 M 361 313 V 340 M 492 287 V 268 M 492 192 V 176 M 623 287 V 268 M 754 287 V 268 M 885 287 V 268 M 885 313 V 340 M 1016 313 V 340 M 1147 287 V 268 M 1147 192 V 176" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.9"/><circle cx="230" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="361" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="492" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="623" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="754" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="885" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="1016" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="1147" cy="300" r="13" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/><circle cx="272" cy="513" r="7" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/>
+          <rect class="node" x="175" y="100" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="185" y="122" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Sign up</text>
+          <text x="185" y="140" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">auth-stitch</text>
+          <text x="185" y="154" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">Supabase Auth</text>
+        </g>
+        <g data-motion-item data-step="2" aria-label="First request provisions a personal workspace"><text x="24" y="228" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">API · FASTAPI</text><line x1="168" y1="300" x2="1196" y2="300" stroke="rgba(45,49,66,0.35)" stroke-width="1.2" marker-end="url(#arrow)"/><text x="230" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">1</text><text x="361" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">2</text><text x="492" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">3</text><text x="623" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">4</text><text x="754" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">5</text><text x="885" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">6</text><text x="1016" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">7</text><text x="1147" y="304" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">8</text>
+          <rect class="node" x="306" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="316" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">First call</text>
+          <text x="316" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">verify token</text>
+          <text x="316" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">make your space</text>
+          <rect x="306" y="344" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="316" y="366" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Workspace</text>
+          <text x="316" y="384" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">membership</text>
+          <text x="316" y="398" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">owner</text>
+        </g>
+        <g data-motion-item data-step="3" aria-label="Add a source, encrypted and stored">
+          <rect class="node" x="437" y="100" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="447" y="122" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Sources form</text>
+          <text x="447" y="140" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">host and database</text>
+          <text x="447" y="154" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">password discarded</text>
+          <rect x="437" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="447" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Add source</text>
+          <text x="447" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">details encrypted</text>
+          <text x="447" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">CONFIGURED</text>
+        </g>
+        <g data-motion-item data-step="4" aria-label="Test access proves the role is read-only">
+          <rect class="node" x="568" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="578" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Test access</text>
+          <text x="578" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">connect read-only</text>
+          <text x="578" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">writes refused</text>
+        </g>
+        <g data-motion-item data-step="5" aria-label="Preview parses the schema and writes nothing">
+          <rect class="node" x="699" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="709" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Preview</text>
+          <text x="709" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">read the tables</text>
+          <text x="709" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">nothing written</text>
+        </g>
+        <g data-motion-item data-step="6" aria-label="Sync commits the import idempotently">
+          <rect class="node" x="830" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="840" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Sync</text>
+          <text x="840" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">one sync at a time</text>
+          <text x="840" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">content fingerprint</text>
+          <rect x="830" y="344" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="840" y="366" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Import run</text>
+          <text x="840" y="384" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">tables and columns</text>
+          <text x="840" y="398" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">all at once</text>
+        </g>
+        <g data-motion-item data-step="7" aria-label="Catalog lists rows, but no lineage edges"><text x="24" y="384" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">POSTGRES</text><text x="1136" y="322" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" letter-spacing="0.1em">TIME</text><text x="24" y="462" fill="#2d3142" font-size="13" font-family="'Instrument Serif', serif" font-style="italic">A synced source creates rows, not edges:</text><text x="24" y="482" fill="#2d3142" font-size="13" font-family="'Instrument Serif', serif" font-style="italic">edges need evidence.</text><text x="620" y="462" fill="#2d3142" font-size="13" font-family="'Instrument Serif', serif" font-style="italic">Syncing the same content again:</text><text x="620" y="482" fill="#2d3142" font-size="13" font-family="'Instrument Serif', serif" font-style="italic">changes nothing.</text><line x1="24" y1="496" x2="1216" y2="496" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/><text x="24" y="516" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text><line x1="104" y1="513" x2="132" y2="513" stroke="rgba(45,49,66,0.35)" stroke-width="1.2"/><text x="140" y="516" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace">STAGE ORDER</text><text x="288" y="516" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace">ONE STAGE</text><line x1="404" y1="513" x2="432" y2="513" stroke="rgba(45,49,66,0.30)" stroke-width="0.9"/><text x="440" y="516" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace">WHAT HAPPENS THERE</text>
+          <rect class="node" x="961" y="344" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="971" y="366" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Catalog</text>
+          <text x="971" y="384" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">rows exist</text>
+          <text x="971" y="398" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">no edges yet</text>
+        </g>
+        <g data-motion-item data-step="8" aria-label="Read lineage, aggregate state per request">
+          <rect class="node" x="1092" y="192" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="1102" y="214" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">As-of read</text>
+          <text x="1102" y="232" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">as-of filter</text>
+          <text x="1102" y="246" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">per request</text>
+          <rect x="1092" y="100" width="110" height="72" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <text x="1102" y="122" fill="#2d3142" font-size="9.5" font-weight="600" font-family="'Geist', sans-serif">Read lineage</text>
+          <text x="1102" y="140" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">state + coverage</text>
+          <text x="1102" y="154" fill="#4f5d75" font-size="7.5" font-family="'Geist Mono', monospace">inspector</text>
+        </g>
+
+        <!-- annotations -->
+        
+        
+        
+        
+
+        <!-- legend -->
+        
+        
+        
+        
+        
+        
+        
+        
+      </svg>
+    </div>
+
+    <section class="notes" aria-labelledby="kairos-journey-notes">
+      <h2 class="notes-title" id="kairos-journey-notes">Step by step</h2>
+      <p class="notes-lede">One afternoon: sign up, get a workspace, connect a database, read lineage — and see what is proven at each stop.</p>
+      <ol class="deck-ticks" aria-hidden="true">
+        <li></li>
+        <li></li>
+        <li></li>
+        <li></li>
+        <li></li>
+        <li></li>
+        <li></li>
+        <li></li>
+      </ol>
+      <ol class="note-list">
+        <li class="note" data-step-note="1" data-level="01 / 08">
+          <p class="note-k">01 · <span>Sign up · the password is Supabase's to keep</span></p>
+          <ul class="note-points">
+            <li style="--n:0">the sign-in form</li>
+            <li style="--n:1">Supabase makes the account</li>
+            <li style="--n:2">Kairos never sees the password</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="2" data-level="02 / 08">
+          <p class="note-k">02 · <span>First call · the workspace is created for you</span></p>
+          <ul class="note-points">
+            <li style="--n:0">first call verifies token</li>
+            <li style="--n:1">your space is created</li>
+            <li style="--n:2">you become its owner</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="3" data-level="03 / 08">
+          <p class="note-k">03 · <span>Add a source · encrypted, and deliberately untested</span></p>
+          <ul class="note-points">
+            <li style="--n:0">you add a source</li>
+            <li style="--n:1">the details are encrypted</li>
+            <li style="--n:2">saved, not yet tested</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="4" data-level="04 / 08">
+          <p class="note-k">04 · <span>Test access · read-only is proven, not assumed</span></p>
+          <ul class="note-points">
+            <li style="--n:0">connects as that role</li>
+            <li style="--n:1">write grants refused</li>
+            <li style="--n:2">gaps listed by table</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="5" data-level="05 / 08">
+          <p class="note-k">05 · <span>Preview · parse and count, write nothing</span></p>
+          <ul class="note-points">
+            <li style="--n:0">reads the table list</li>
+            <li style="--n:1">counts assets + columns</li>
+            <li style="--n:2">nothing written</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="6" data-level="06 / 08">
+          <p class="note-k">06 · <span>Sync · all at once, or not at all</span></p>
+          <ul class="note-points">
+            <li style="--n:0">one sync at a time</li>
+            <li style="--n:1">tables and columns</li>
+            <li style="--n:2">same content, nothing new</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="7" data-level="07 / 08">
+          <p class="note-k">07 · <span>Catalog · rows are not claims</span></p>
+          <ul class="note-points">
+            <li style="--n:0">assets and columns listed</li>
+            <li style="--n:1">no edges yet</li>
+            <li style="--n:2">edges need evidence</li>
+          </ul>
+        </li>
+        <li class="note" data-step-note="8" data-level="08 / 08">
+          <p class="note-k">08 · <span>Read · the label is made on the way out</span></p>
+          <ul class="note-points">
+            <li style="--n:0">as of when, known by when</li>
+            <li style="--n:1">state + coverage per edge</li>
+            <li style="--n:2">nothing cached</li>
+          </ul>
+        </li>
+      </ol>
+    </section>
+
+    <div data-motion-controls role="group" aria-label="Diagram playback controls">
+      <button type="button" data-motion-action="prev">Previous</button>
+      <button type="button" data-motion-action="play" aria-pressed="false">Play</button>
+      <button type="button" data-motion-action="pause" aria-pressed="true">Pause</button>
+      <button type="button" data-motion-action="next">Next</button>
+      <button type="button" data-motion-action="replay">Replay</button>
+      <span class="keyboard-help">←/→ step · Space play/pause · R replay · Home/End jump</span>
+      <span data-motion-status-visible aria-hidden="true">Step <span data-motion-step-label>7</span> of 7</span>
+    </div>
+    <p class="sr-only" data-motion-status role="status" aria-live="polite" aria-atomic="true"></p>
+    <noscript><p>Animation controls require JavaScript. The complete final diagram is shown above.</p></noscript>
+  </main>
+  <script data-diagram-controls>
+    (() => {
+      const params = new URLSearchParams(location.search);
+      const staticOverride = params.get('motion') === 'static' || document.documentElement.dataset.motion === 'static';
+      const requestedStep = params.get('step');
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+      document.fonts.ready.then(() => { document.documentElement.dataset.fontsReady = 'true'; });
+
+      document.querySelectorAll('[data-motion-root]').forEach((root) => {
+        const count = Number(root.dataset.stepCount);
+        const hold = parseFloat(getComputedStyle(root).getPropertyValue('--motion-hold')) || 720;
+        const parsedStep = requestedStep !== null && /^\d+$/.test(requestedStep) ? Number(requestedStep) : null;
+        const exactStep = params.get('motion') === 'step' && Number.isSafeInteger(parsedStep) && parsedStep >= 0 && parsedStep <= count ? parsedStep : null;
+        const items = [...root.querySelectorAll('[data-motion-item]')];
+        const labels = Array.from({ length: count + 1 }, (_, index) => index === 0
+          ? 'Ready'
+          : items.filter((item) => !item.hasAttribute('data-motion-decorative') && Number(item.dataset.step) === index)
+              .map((item) => item.getAttribute('aria-label')).join('; '));
+        const controls = root.querySelector('[data-motion-controls]');
+        const status = root.querySelector('[data-motion-status]');
+        const visibleStep = root.querySelector('[data-motion-step-label]');
+        let step = count;
+        let timer = 0;
+        let playing = false;
+        let stepBeforeReduce = 0;
+        let resumeAfterReduce = root.dataset.motionMode === 'reveal';
+
+        const buttons = (action) => controls.querySelector(`[data-motion-action="${action}"]`);
+        const clearClock = () => { window.clearTimeout(timer); timer = 0; };
+        const announce = () => { status.textContent = `Step ${step} of ${count}: ${labels[step] || 'Complete'}`; };
+        const setControlsAvailable = (available) => {
+          controls.hidden = !available;
+          controls.setAttribute('aria-hidden', String(!available));
+          controls.dataset.playbackDisabled = String(!available);
+          controls.querySelectorAll('button').forEach((control) => { control.disabled = !available; });
+        };
+
+        function render(next, userInitiated = false) {
+          step = Math.max(0, Math.min(count, next));
+          root.dataset.stepCurrent = String(step);
+          root.dataset.frame = step === count ? 'end' : step === 0 ? 'start' : 'step';
+          items.forEach((item) => {
+            const itemStep = Number(item.dataset.step);
+            item.classList.toggle('is-visible', itemStep <= step);
+            item.classList.toggle('is-current', itemStep === step);
+          });
+          if (visibleStep) visibleStep.textContent = String(step);
+          const unavailable = controls.dataset.playbackDisabled === 'true';
+          buttons('prev').disabled = unavailable || step === 0;
+          buttons('next').disabled = unavailable || step === count;
+          if (userInitiated) announce();
+        }
+
+        function pause(userInitiated = false) {
+          clearClock();
+          playing = false;
+          root.classList.remove('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'false');
+          buttons('pause').setAttribute('aria-pressed', 'true');
+          if (userInitiated) status.textContent = `Paused at step ${step} of ${count}`;
+        }
+
+        function finish() {
+          pause(false);
+          root.dataset.frame = 'end';
+          status.textContent = `Complete · step ${count} of ${count}`;
+        }
+
+        function tick() {
+          if (!playing) return;
+          if (step >= count) { finish(); return; }
+          render(step + 1, false);
+          if (step >= count) { finish(); return; }
+          timer = window.setTimeout(tick, hold);
+        }
+
+        function play(fromStart = false, userInitiated = false) {
+          clearClock();
+          if (fromStart || step >= count) render(0, userInitiated);
+          playing = true;
+          root.classList.add('is-playing');
+          buttons('play').setAttribute('aria-pressed', 'true');
+          buttons('pause').setAttribute('aria-pressed', 'false');
+          timer = window.setTimeout(tick, hold);
+        }
+
+        controls.addEventListener('click', (event) => {
+          const button = event.target.closest('[data-motion-action]');
+          if (!button) return;
+          const action = button.dataset.motionAction;
+          if (action === 'play') play(false, true);
+          if (action === 'pause') pause(true);
+          if (action === 'replay') play(true, true);
+          if (action === 'prev') { pause(false); render(step - 1, true); }
+          if (action === 'next') { pause(false); render(step + 1, true); }
+        });
+
+        root.addEventListener('keydown', (event) => {
+          if (event.target.matches('input, textarea, select, a[href]')) return;
+          const keys = { ArrowLeft: step - 1, ArrowRight: step + 1, Home: 0, End: count };
+          if (event.code === 'Space' && !event.target.closest('button')) {
+            event.preventDefault();
+            playing ? pause(true) : play(false, true);
+            return;
+          }
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+            event.preventDefault();
+            play(true, true);
+            return;
+          }
+          if (!(event.key in keys)) return;
+          event.preventDefault();
+          pause(false);
+          render(keys[event.key], true);
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden' && playing) pause(false);
+        });
+        reduce.addEventListener('change', (event) => {
+          if (event.matches && root.dataset.motionState !== 'reduced') {
+            stepBeforeReduce = step;
+            resumeAfterReduce = playing;
+          }
+          pause(false);
+          if (event.matches) {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'reduced';
+            status.textContent = 'Reduced motion · complete static frame · playback controls unavailable';
+          } else if (staticOverride || root.dataset.motionMode === 'none') {
+            setControlsAvailable(false);
+            render(count, false);
+            root.dataset.frame = 'static';
+            root.dataset.motionState = 'static';
+            status.textContent = 'Static frame · complete diagram · playback controls unavailable';
+          } else {
+            delete root.dataset.motionState;
+            if (exactStep !== null) {
+              setControlsAvailable(false);
+              render(exactStep, false);
+              root.dataset.frame = 'step';
+              root.dataset.motionState = 'test';
+              status.textContent = `Test frame · step ${step} of ${count} · playback controls unavailable`;
+            } else {
+              setControlsAvailable(true);
+              render(stepBeforeReduce, false);
+              status.textContent = `Ready · step ${step} of ${count}`;
+              if (resumeAfterReduce && root.dataset.motionMode === 'reveal') {
+                play(false, false);
+              }
+            }
+            resumeAfterReduce = false;
+          }
+        });
+
+        if (staticOverride) {
+          document.documentElement.dataset.motion = 'static';
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = 'static';
+          status.textContent = 'Static frame · complete diagram · playback controls unavailable';
+        } else if (reduce.matches || root.dataset.motionMode === 'none') {
+          pause(false);
+          setControlsAvailable(false);
+          render(count, false);
+          root.dataset.frame = 'static';
+          root.dataset.motionState = reduce.matches ? 'reduced' : 'static';
+          status.textContent = reduce.matches
+            ? 'Reduced motion · complete static frame · playback controls unavailable'
+            : 'Static frame · complete diagram · playback controls unavailable';
+        } else if (exactStep !== null) {
+          document.documentElement.dataset.motion = 'step';
+          pause(false);
+          setControlsAvailable(false);
+          render(exactStep, false);
+          root.dataset.frame = 'step';
+          root.dataset.motionState = 'test';
+          status.textContent = `Test frame · step ${step} of ${count} · playback controls unavailable`;
+        } else if (root.dataset.motionMode === 'reveal') {
+          setControlsAvailable(true);
+          render(0, false);
+          play(false, false);
+        } else {
+          pause(false);
+          setControlsAvailable(true);
+          render(0, false);
+          status.textContent = `Ready · step 0 of ${count}`;
+        }
+        root.classList.add('motion-ready');
+      });
+    })();
+  </script>
+</body>
+</html>

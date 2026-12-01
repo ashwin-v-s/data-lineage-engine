@@ -15,7 +15,29 @@ import { defineConfig, devices } from '@playwright/test';
  * to `http://127.0.0.1:8000`, but no backend exists in CI. That is fine for a
  * shell smoke test — the React root mounts synchronously and `auth.js` handles
  * the unreachable config endpoint gracefully.
+ *
+ * Browserless mode (opt-in, see docs/BROWSERLESS.md): when BROWSERLESS_TOKEN is
+ * set in the environment the same specs run on a Browserless managed browser
+ * over CDP instead of a locally launched Chromium. That browser is remote, so
+ * it cannot reach this machine's Vite dev server: in this mode E2E_BASE_URL
+ * must point at a publicly reachable deployment of the app and the local
+ * webServer is not started. With BROWSERLESS_TOKEN unset nothing changes.
  */
+const browserlessToken = process.env.BROWSERLESS_TOKEN;
+const browserlessEndpoint =
+  process.env.BROWSERLESS_ENDPOINT || 'wss://production-sfo.browserless.io/chromium';
+const browserlessWsEndpoint = browserlessToken
+  ? `${browserlessEndpoint}?token=${encodeURIComponent(browserlessToken)}`
+  : undefined;
+const targetBaseUrl = process.env.E2E_BASE_URL;
+
+if (browserlessWsEndpoint && !targetBaseUrl) {
+  throw new Error(
+    'BROWSERLESS_TOKEN is set but E2E_BASE_URL is not. A Browserless managed browser cannot ' +
+      'reach http://127.0.0.1:3000; point E2E_BASE_URL at a publicly reachable deployment.',
+  );
+}
+
 export default defineConfig({
   // Explicitly scope collection to e2e/ so Playwright can never pick up the
   // Vitest files under `__tests__/**` (`*.test.js`).
@@ -27,22 +49,34 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:3000',
+    baseURL: targetBaseUrl || 'http://127.0.0.1:3000',
     headless: true,
     trace: 'on-first-retry',
   },
-  projects: [
-    {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
-  ],
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://127.0.0.1:3000',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
+  projects: browserlessWsEndpoint
+    ? [
+        {
+          name: 'browserless-chromium',
+          use: {
+            ...devices['Desktop Chrome'],
+            connectOptions: { wsEndpoint: browserlessWsEndpoint },
+          },
+        },
+      ]
+    : [
+        {
+          name: 'chromium',
+          use: { ...devices['Desktop Chrome'] },
+        },
+      ],
+  webServer: browserlessWsEndpoint
+    ? undefined
+    : {
+        command: 'npm run dev',
+        url: 'http://127.0.0.1:3000',
+        reuseExistingServer: !process.env.CI,
+        timeout: 120_000,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
 });

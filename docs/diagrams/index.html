@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kairos · System atlas</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f5f5f5;
+      --ink: #2d3142;
+      --muted: #4f5d75;
+      --soft: #5a6580;
+      --accent: #bf4520;
+      --sans: 'Geist', system-ui, sans-serif;
+      --serif: 'Instrument Serif', serif;
+      --mono: 'Geist Mono', ui-monospace, monospace;
+      --ease: cubic-bezier(.2,.8,.2,1);
+    }
+    body { font-family: var(--sans); background: var(--paper); color: var(--ink); padding: 4rem 2rem; }
+    .frame { max-width: 1000px; margin: 0 auto; }
+    .eyebrow { font-family: var(--mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem;
+      animation: rise 520ms var(--ease) both; }
+    h1 { font-family: var(--serif); font-size: clamp(2rem, 3vw + 1rem, 3rem); font-weight: 400;
+      letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 0.75rem;
+      animation: rise 520ms 60ms var(--ease) both; }
+    .rule { height: 1px; background: var(--accent); margin: 1.25rem 0 1.5rem; transform-origin: left;
+      animation: draw 900ms 180ms var(--ease) both; }
+    .lede { font-family: var(--serif); font-style: italic; font-size: 1.05rem; color: var(--muted);
+      max-width: 62ch; margin-bottom: 3rem; animation: rise 520ms 240ms var(--ease) both; }
+    .hint { font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--soft); margin-bottom: 1rem; }
+
+    ol { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+      background: rgba(45,49,66,0.12); border: 1px solid rgba(45,49,66,0.12); }
+    li { background: var(--paper); animation: rise 560ms var(--ease) both; }
+    li:nth-child(1) { animation-delay: 300ms; }
+    li:nth-child(2) { animation-delay: 350ms; }
+    li:nth-child(3) { animation-delay: 400ms; }
+    li:nth-child(4) { animation-delay: 450ms; }
+    li:nth-child(5) { animation-delay: 500ms; }
+    li:nth-child(6) { animation-delay: 550ms; }
+    li:nth-child(7) { animation-delay: 600ms; }
+    li:nth-child(8) { animation-delay: 650ms; }
+    li:nth-child(9) { animation-delay: 700ms; }
+    li:nth-child(10) { animation-delay: 750ms; }
+    li:nth-child(11) { animation-delay: 800ms; }
+    li:nth-child(12) { animation-delay: 850ms; }
+    li:nth-child(13) { animation-delay: 900ms; }
+
+    a { position: relative; display: grid; grid-template-columns: auto 1fr; column-gap: 0.9rem;
+      padding: 1.25rem 1.4rem; text-decoration: none; color: inherit; height: 100%;
+      transition: background 180ms var(--ease); }
+    a::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+      background: var(--accent); transform: scaleY(0); transform-origin: top;
+      transition: transform 240ms var(--ease); }
+    a:hover { background: #ececec; }
+    a:hover::before, a:focus-visible::before { transform: scaleY(1); }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+    .n { font-family: var(--mono); font-size: 0.66rem; color: var(--soft); letter-spacing: 0.14em;
+      padding-top: 0.22rem; transition: color 180ms var(--ease); }
+    a:hover .n { color: var(--accent); }
+    .body { grid-column: 2; }
+    .t { display: block; font-size: 1rem; font-weight: 600; margin-bottom: 0.25rem; }
+    .d { display: block; font-size: 0.86rem; color: var(--muted); line-height: 1.45; }
+    .motion-tag { display: inline-block; margin-left: 0.45rem; padding: 0.1rem 0.32rem;
+      border: 1px solid rgba(191,69,32,0.35); border-radius: 2px; font-family: var(--mono);
+      font-size: 0.58rem; letter-spacing: 0.1em; color: var(--accent); vertical-align: 0.12em; }
+    .order { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); margin-top: 3rem;
+      line-height: 1.8; animation: rise 520ms 850ms var(--ease) both; }
+
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    @media (max-width: 720px) { ol { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+      }
+      .rule { transform: none; }
+    }
+    @media print {
+      li, .eyebrow, h1, .lede, .order { animation: none !important; opacity: 1 !important; transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">System atlas · Kairos</p>
+    <h1>Every diagram, one system</h1>
+    <div class="rule"></div>
+    <p class="lede">Start with the shapes, then follow a request, a claim and a key through the system. Each page opens one level at a time — what happens, in plain words.</p>
+
+    <p class="hint">Each diagram animates once on open · step it with Play / Previous / Next or ← → · each level opens on its own as the step advances, the level before it closes, and arrows, labels and the frame arrive with the step they belong to</p>
+
+    <ol>
+      <li><a href="kairos-end-to-end.html"><span class="n">00</span><span class="body"><span class="t">End to end<span class="motion-tag">8 STEPS</span></span><span class="d">One demo file becomes a label: five adapters, a preview, one save, the store, two dates, the label, governance and the readers — every number a real readback.</span></span></a></li>
+      <li><a href="kairos-architecture.html"><span class="n">01</span><span class="body"><span class="t">Full architecture<span class="motion-tag">8 STEPS</span></span><span class="d">Everything on one sheet: where data comes from, one small server, both kinds of key, the store that only grows, the freshness timer, and the read half — start here.</span></span></a></li>
+      <li><a href="kairos-anatomy.html"><span class="n">02</span><span class="body"><span class="t">Five layers<span class="motion-tag">5 STEPS</span></span><span class="d">How data comes in, how it is dated, what you may claim, governance, and the screen you use — the whole product in one column.</span></span></a></li>
+      <li><a href="kairos-pipeline.html"><span class="n">03</span><span class="body"><span class="t">Write path / read path<span class="motion-tag">7 STEPS</span></span><span class="d">What gets saved on the way in, and what is worked out when you ask.</span></span></a></li>
+      <li><a href="kairos-request.html"><span class="n">04</span><span class="body"><span class="t">One authenticated request<span class="motion-tag">7 STEPS</span></span><span class="d">Your browser asks, your session is checked, your workspace is fixed, the database filters, a reply comes back.</span></span></a></li>
+      <li><a href="kairos-schema.html"><span class="n">05</span><span class="body"><span class="t">What the database keeps<span class="motion-tag">7 STEPS</span></span><span class="d">Your workspace, an asset, an edge, its dated versions, the proof, the run — and how they connect.</span></span></a></li>
+      <li><a href="kairos-lineage.html"><span class="n">06</span><span class="body"><span class="t">Walking the lineage graph<span class="motion-tag">5 STEPS</span></span><span class="d">One hop at a time, both dates checked, and where the label is added up.</span></span></a></li>
+      <li><a href="kairos-adapters.html"><span class="n">07</span><span class="body"><span class="t">Ways data comes in<span class="motion-tag">7 STEPS</span></span><span class="d">SQL, dbt, run events and an uploaded list all become one asset, then save once.</span></span></a></li>
+      <li><a href="kairos-states.html"><span class="n">08</span><span class="body"><span class="t">What each proof lets you claim<span class="motion-tag">5 STEPS</span></span><span class="d">Four kinds of proof, four answers, and which one wins when you read.</span></span></a></li>
+      <li><a href="kairos-bitemporal.html"><span class="n">09</span><span class="body"><span class="t">Two clocks<span class="motion-tag">5 STEPS</span></span><span class="d">When it was true vs when we learned it, and what a late correction looks like.</span></span></a></li>
+      <li><a href="kairos-apikeys.html"><span class="n">10</span><span class="body"><span class="t">API keys<span class="motion-tag">6 STEPS</span></span><span class="d">Make a key once, keep only its fingerprint, and allow reads only.</span></span></a></li>
+      <li><a href="kairos-frontend.html"><span class="n">11</span><span class="body"><span class="t">The browser half<span class="motion-tag">8 STEPS</span></span><span class="d">Screens, panels, one page shell, and the read loop.</span></span></a></li>
+      <li><a href="kairos-deployment.html"><span class="n">12</span><span class="body"><span class="t">Where everything runs<span class="motion-tag">7 STEPS</span></span><span class="d">One host, one small server, a managed database, and a timer.</span></span></a></li>
+      <li><a href="kairos-signup-journey.html"><span class="n">13</span><span class="body"><span class="t">Signup to first lineage<span class="motion-tag">8 STEPS</span></span><span class="d">One person, one afternoon: account, personal workspace, a connected database, a sync that changes nothing twice, and the first lineage read — stored versus claimed at every stop.</span></span></a></li>
+    </ol>
+
+    <p class="order">READ IN THIS ORDER: 00 for the whole story of one file, 01 for the whole system, 02 → 09 for the layers, then 13 for one user's journey end to end; 10 / 11 / 12 are reference.</p>
+  </div>
+</body>
+</html>
