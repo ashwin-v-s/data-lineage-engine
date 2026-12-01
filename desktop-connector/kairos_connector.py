@@ -120,6 +120,8 @@ class ConnectorWindow:
         self.status = StringVar(value="Choose a folder you are authorized to scan.")
         self.folder_label = StringVar(value="No folder selected")
         self.file_count = StringVar(value="0 FILES")
+        self.workflow = StringVar(value="1  CONNECT FOLDER")
+        self.busy = False
         self._configure_styles()
         self._build()
 
@@ -157,7 +159,7 @@ class ConnectorWindow:
         outer = tk.Frame(self.root, background=c["bg"], padx=30, pady=24)
         outer.pack(fill=BOTH, expand=True)
         outer.grid_columnconfigure(0, weight=1)
-        outer.grid_rowconfigure(3, weight=1)
+        outer.grid_rowconfigure(4, weight=1)
 
         top = tk.Frame(outer, background=c["bg"])
         top.grid(row=0, column=0, sticky="ew", pady=(0, 18))
@@ -170,8 +172,16 @@ class ConnectorWindow:
         tk.Label(top, text="LOCAL CONNECTOR  ·  READ ONLY", background=c["green_tint"], foreground=c["ink"],
                  font=("Consolas", 9, "bold"), padx=12, pady=8, relief="solid", borderwidth=2).pack(side=RIGHT)
 
+        flow = tk.Frame(outer, background=c["surface"], padx=16, pady=11,
+                        highlightbackground=c["line"], highlightthickness=1)
+        flow.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        tk.Label(flow, textvariable=self.workflow, background=c["surface"], foreground=c["blue"],
+                 font=("Segoe UI", 10, "bold")).pack(side=LEFT)
+        tk.Label(flow, text="Choose a folder  →  Review files  →  Import to Kairos", background=c["surface"],
+                 foreground=c["muted"], font=("Segoe UI", 9)).pack(side=RIGHT)
+
         shadow = tk.Frame(outer, background=c["ink"])
-        shadow.grid(row=1, column=0, sticky="ew", pady=(0, 20))
+        shadow.grid(row=2, column=0, sticky="ew", pady=(0, 14))
         hero = tk.Frame(shadow, background=c["blue_tint"], padx=24, pady=18,
                         highlightbackground=c["ink"], highlightthickness=2)
         hero.pack(fill="both", expand=True, padx=(0, 4), pady=(0, 4))
@@ -182,7 +192,7 @@ class ConnectorWindow:
 
         access = tk.Frame(outer, background=c["surface"], padx=20, pady=16,
                           highlightbackground=c["ink"], highlightthickness=2)
-        access.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        access.grid(row=3, column=0, sticky="ew", pady=(0, 14))
         access.grid_columnconfigure(0, weight=1)
         ttk.Label(access, text="KAIROS WORKSPACE", style="Field.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Entry(access, textvariable=self.url).grid(row=1, column=0, sticky="ew", pady=(5, 13))
@@ -191,7 +201,7 @@ class ConnectorWindow:
 
         repository = tk.Frame(outer, background=c["surface"], padx=18, pady=14,
                               highlightbackground=c["ink"], highlightthickness=2)
-        repository.grid(row=3, column=0, sticky="nsew", pady=(0, 14))
+        repository.grid(row=4, column=0, sticky="nsew", pady=(0, 12))
         repository.grid_columnconfigure(0, weight=1)
         repository.grid_rowconfigure(2, weight=1)
         repo_head = tk.Frame(repository, background=c["surface"])
@@ -207,11 +217,11 @@ class ConnectorWindow:
         table.grid(row=2, column=0, sticky="nsew")
         table.grid_columnconfigure(0, weight=1)
         table.grid_rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(table, columns=("kind", "bytes"), show="tree headings", height=8)
-        self.tree.heading("#0", text="RELATIVE FILE PATH", anchor="w")
+        self.tree = ttk.Treeview(table, columns=("path", "kind", "bytes"), show="headings", height=8)
+        self.tree.heading("path", text="FILE", anchor="w")
         self.tree.heading("kind", text="TYPE", anchor="w")
         self.tree.heading("bytes", text="SIZE", anchor="e")
-        self.tree.column("#0", minwidth=240, width=520, stretch=True)
+        self.tree.column("path", minwidth=220, width=520, stretch=True)
         self.tree.column("kind", minwidth=80, width=120, stretch=False)
         self.tree.column("bytes", minwidth=90, width=120, anchor="e", stretch=False)
         scrollbar = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
@@ -220,18 +230,23 @@ class ConnectorWindow:
         scrollbar.grid(row=0, column=1, sticky="ns")
 
         controls = tk.Frame(outer, background=c["bg"])
-        controls.grid(row=4, column=0, sticky="ew", pady=(0, 12))
-        ttk.Button(controls, text="Choose folder", command=self.choose_folder).pack(side=LEFT)
-        ttk.Button(controls, text="Scan folder", command=self.scan).pack(side=LEFT, padx=(9, 0))
-        ttk.Button(controls, text="Import selected folder", style="Primary.TButton", command=self.import_folder).pack(side=RIGHT)
+        controls.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+        self.choose_button = ttk.Button(controls, text="Choose folder", command=self.choose_folder)
+        self.choose_button.pack(side=LEFT)
+        self.scan_button = ttk.Button(controls, text="Scan folder", command=self.scan, state="disabled")
+        self.scan_button.pack(side=LEFT, padx=(9, 0))
+        self.import_button = ttk.Button(controls, text="Import folder", style="Primary.TButton", command=self.import_folder, state="disabled")
+        self.import_button.pack(side=RIGHT)
+        self.progress = ttk.Progressbar(outer, mode="indeterminate")
+        self.progress.grid(row=6, column=0, sticky="ew", pady=(0, 8))
 
         status = tk.Frame(outer, background=c["blue_tint"], padx=12, pady=9,
                           highlightbackground=c["ink"], highlightthickness=1)
-        status.grid(row=5, column=0, sticky="ew")
+        status.grid(row=7, column=0, sticky="ew")
         tk.Label(status, textvariable=self.status, background=c["blue_tint"], foreground=c["ink"],
                  font=("Segoe UI", 9), anchor="w", justify="left", wraplength=850).pack(fill="x")
         tk.Label(outer, text="Preview stays local · Import sends one confirmed batch · Binary contents stay on this device",
-                 background=c["bg"], foreground=c["muted"], font=("Consolas", 8)).grid(row=6, column=0, sticky="w", pady=(9, 0))
+                 background=c["bg"], foreground=c["muted"], font=("Consolas", 8)).grid(row=8, column=0, sticky="w", pady=(9, 0))
 
     def choose_folder(self):
         selected = filedialog.askdirectory(title="Select a repository folder (read-only)")
@@ -240,7 +255,10 @@ class ConnectorWindow:
             self.bundle = None
             self.folder_label.set(str(self.folder))
             self.file_count.set("READY TO SCAN")
+            self.workflow.set("2  FOLDER SELECTED  ·  NEXT: SCAN AND REVIEW")
             self.tree.delete(*self.tree.get_children())
+            self.scan_button.configure(state="normal")
+            self.import_button.configure(state="disabled")
             self.status.set(f"Selected {self.folder.name}. Choose Scan folder to inspect it locally.")
 
     def scan(self):
@@ -248,16 +266,24 @@ class ConnectorWindow:
             messagebox.showinfo("Choose a folder", "Select the repository folder first.")
             return
         try:
+            self.scan_button.configure(state="disabled", text="Scanning…")
+            self.workflow.set("SCANNING FOLDER  ·  PREVIEW STAYS ON THIS DEVICE")
+            self.root.update_idletasks()
             self.bundle = scan_folder(self.folder)
             self.tree.delete(*self.tree.get_children())
             for item in self.bundle["files"]:
-                self.tree.insert("", END, text=item["path"], values=(Path(item["path"]).suffix.upper().lstrip(".") or "FILE", f"{item['size_bytes']:,} B"))
+                self.tree.insert("", END, values=(item["path"], Path(item["path"]).suffix.upper().lstrip(".") or "FILE", f"{item['size_bytes']:,} B"))
             self.file_count.set(f"{len(self.bundle['files'])} FILES")
+            self.workflow.set(f"3  REVIEW {len(self.bundle['files'])} FILES  ·  READY TO IMPORT")
             self.status.set(f"Scan complete: {len(self.bundle['files'])} files. Nothing has been sent yet.")
+            self.import_button.configure(state="normal")
         except Exception as exc:
             self.bundle = None
             self.file_count.set("SCAN FAILED")
+            self.workflow.set("SCAN FAILED  ·  CHOOSE OR CHECK THE FOLDER")
             messagebox.showerror("Scan failed", str(exc))
+        finally:
+            self.scan_button.configure(state="normal" if self.folder else "disabled", text="Scan again")
 
     def import_folder(self):
         if not self.bundle or not self.folder:
@@ -270,15 +296,28 @@ class ConnectorWindow:
         if not messagebox.askyesno("Confirm folder import", f"Send metadata for {len(self.bundle['files'])} files in {self.folder.name} to Kairos?"):
             return
         self.status.set("Previewing and importing the selected folder…")
+        self.busy = True
+        self.workflow.set("IMPORTING  ·  SENDING ONE CONFIRMED BATCH")
+        self.import_button.configure(state="disabled", text="Importing…")
+        self.choose_button.configure(state="disabled")
+        self.progress.start(12)
         threading.Thread(target=self._send, args=(token,), daemon=True).start()
 
     def _send(self, token):
         try:
             preview, commit = _perform_import(self.url.get().strip(), token, self.folder.name, self.bundle)
             summary = commit.get("summary", {})
-            self.root.after(0, self.status.set, f"Import complete · {len(self.bundle['files'])} files · {summary.get('persisted_assets', preview.get('preview', {}).get('assets', 0))} assets · {summary.get('persisted_relationships', 0)} declared dependencies")
+            self.root.after(0, self._finish_import, True, f"Import complete · {len(self.bundle['files'])} files · {summary.get('persisted_assets', preview.get('preview', {}).get('assets', 0))} assets · {summary.get('persisted_relationships', 0)} declared dependencies")
         except Exception as exc:
-            self.root.after(0, self.status.set, f"Import failed: {exc}")
+            self.root.after(0, self._finish_import, False, f"Import failed: {exc}")
+
+    def _finish_import(self, success, message):
+        self.progress.stop()
+        self.busy = False
+        self.status.set(message)
+        self.workflow.set("IMPORT COMPLETE  ·  BATCH RECORDED IN KAIROS" if success else "IMPORT NEEDS ATTENTION  ·  RETRY WHEN READY")
+        self.import_button.configure(state="normal" if self.bundle else "disabled", text="Import folder")
+        self.choose_button.configure(state="normal")
 
     def run(self):
         self.root.mainloop()
