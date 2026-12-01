@@ -378,6 +378,27 @@ M5's message calls this scheduler question “D12 Wave 4”, but D12 is already 
 - On-demand route /api/v1/governance/freshness available now; scheduled job pending M1 deployment
 - Demo must state: "scheduled freshness monitoring — on-demand only, no scheduler running yet"
 
+**M1 implementation status — 2026-12-01.** The M1-owned half is implemented and
+unit-tested:
+
+- `POST /api/v1/internal/freshness/run` accepts
+  `Authorization: Bearer $KAIROS_SCHEDULER_TOKEN` in addition to the existing
+  `X-Kairos-Cron-Secret: $KAIROS_CRON_SECRET` path. It fails closed (`503`) when
+  neither is configured and answers `401` on a wrong, absent, or non-bearer
+  credential; the two credentials are not interchangeable.
+- The route takes no workspace argument. The M2-owned runner
+  (`run_scheduled_freshness`, `freshness_runner.py`) discovers due targets
+  server-side and evaluates each under `set_workspace_id`, so workspace
+  selection is never caller-controlled.
+- `.github/workflows/freshness-sweep.yml` runs hourly (`5 * * * *`) plus
+  `workflow_dispatch`, and skips with a notice while the secret is unset.
+- Setup and verification: `docs/FRESHNESS_SCHEDULER.md`.
+
+The demo sentence may change from "on-demand only" to "hourly scheduled" **only
+after** the code is deployed with `KAIROS_SCHEDULER_TOKEN` set on the deployment
+and the matching GitHub Actions secret exists — until then the runner is not
+actually firing.
+
 
 ## D13: Migration Numbering and Ownership — DECIDED 2026-11-05
 

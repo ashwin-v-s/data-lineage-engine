@@ -15,10 +15,12 @@ WORKSPACE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 DATASET_A = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 DATASET_B = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 SECRET = "scheduled-test-secret"
+SCHEDULER_TOKEN = "scheduler-test-token"  # noqa: S105 - test fixture, not a credential
 
 
 def test_scheduled_trigger_fails_closed_without_a_configured_secret(monkeypatch):
     monkeypatch.delenv("KAIROS_CRON_SECRET", raising=False)
+    monkeypatch.delenv("KAIROS_SCHEDULER_TOKEN", raising=False)
 
     response = TestClient(app).post("/api/v1/internal/freshness/run")
 
@@ -38,6 +40,7 @@ def test_scheduled_trigger_rejects_a_wrong_secret(monkeypatch):
 
 def test_scheduled_trigger_runs_with_the_configured_secret(monkeypatch):
     monkeypatch.setenv("KAIROS_CRON_SECRET", SECRET)
+    monkeypatch.delenv("KAIROS_SCHEDULER_TOKEN", raising=False)
     monkeypatch.setattr(
         internal,
         "run_scheduled_freshness",
@@ -51,6 +54,83 @@ def test_scheduled_trigger_runs_with_the_configured_secret(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"evaluated": 2, "failed": 0}
+
+
+def test_scheduled_trigger_accepts_the_bearer_scheduler_token(monkeypatch):
+    """The GitHub Actions caller authenticates with KAIROS_SCHEDULER_TOKEN."""
+    monkeypatch.delenv("KAIROS_CRON_SECRET", raising=False)
+    monkeypatch.setenv("KAIROS_SCHEDULER_TOKEN", SCHEDULER_TOKEN)
+    monkeypatch.setattr(
+        internal,
+        "run_scheduled_freshness",
+        lambda: {"evaluated": 3, "failed": 1},
+    )
+
+    response = TestClient(app).post(
+        "/api/v1/internal/freshness/run",
+        headers={"Authorization": f"Bearer {SCHEDULER_TOKEN}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"evaluated": 3, "failed": 1}
+
+
+def test_scheduled_trigger_rejects_a_wrong_bearer_token(monkeypatch):
+    monkeypatch.delenv("KAIROS_CRON_SECRET", raising=False)
+    monkeypatch.setenv("KAIROS_SCHEDULER_TOKEN", SCHEDULER_TOKEN)
+
+    response = TestClient(app).post(
+        "/api/v1/internal/freshness/run",
+        headers={"Authorization": "Bearer wrong-token"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_scheduled_trigger_rejects_a_bearer_token_when_only_cron_is_configured(monkeypatch):
+    """Tokens are not interchangeable: an unset token never authorizes a call."""
+    monkeypatch.setenv("KAIROS_CRON_SECRET", SECRET)
+    monkeypatch.delenv("KAIROS_SCHEDULER_TOKEN", raising=False)
+
+    response = TestClient(app).post(
+        "/api/v1/internal/freshness/run",
+        headers={"Authorization": "Bearer "},
+    )
+
+    assert response.status_code == 401
+
+
+def test_scheduled_trigger_rejects_a_non_bearer_authorization_header(monkeypatch):
+    monkeypatch.delenv("KAIROS_CRON_SECRET", raising=False)
+    monkeypatch.setenv("KAIROS_SCHEDULER_TOKEN", SCHEDULER_TOKEN)
+
+    response = TestClient(app).post(
+        "/api/v1/internal/freshness/run",
+        headers={"Authorization": f"Basic {SCHEDULER_TOKEN}"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_scheduled_trigger_takes_no_workspace_argument(monkeypatch):
+    """The scheduler credential selects workspaces server-side only."""
+    monkeypatch.delenv("KAIROS_CRON_SECRET", raising=False)
+    monkeypatch.setenv("KAIROS_SCHEDULER_TOKEN", SCHEDULER_TOKEN)
+    calls = []
+    monkeypatch.setattr(
+        internal,
+        "run_scheduled_freshness",
+        lambda: calls.append(True) or {"evaluated": 1, "failed": 0},
+    )
+
+    response = TestClient(app).post(
+        "/api/v1/internal/freshness/run?workspace_id=" + WORKSPACE_B,
+        headers={"Authorization": f"Bearer {SCHEDULER_TOKEN}"},
+    )
+
+    assert response.status_code == 200
+    assert calls == [True]
+    assert response.json() == {"evaluated": 1, "failed": 0}
 
 
 def _target(workspace_id: str, dataset_id: str) -> dict:

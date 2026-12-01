@@ -7213,9 +7213,25 @@
     },
     "/api/v1/internal/freshness/run": {
       "post": {
-        "description": "Run due scheduled freshness evaluations.\n\nThe caller is the database scheduler, not a browser. A missing secret\ndisables the route rather than making it public.",
+        "description": "Run due scheduled freshness evaluations.\n\nThe caller is a scheduler, not a browser. Missing credentials are a 503\n(route disabled) while a wrong credential is a 401, so an unconfigured\ndeployment is never silently public.",
         "operationId": "run_freshness_schedule_api_v1_internal_freshness_run_post",
         "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
           {
             "in": "header",
             "name": "x-kairos-cron-secret",

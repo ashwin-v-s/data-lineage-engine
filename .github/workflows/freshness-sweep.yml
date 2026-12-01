@@ -1,0 +1,65 @@
+name: freshness-sweep
+
+# MVP scheduler for due freshness SLAs (DECISION_LOG: "Scheduler-DECIDED").
+#
+# Every hour this posts to POST /api/v1/internal/freshness/run with a
+# machine-only bearer token. The endpoint accepts no workspace argument: the
+# server selects due, non-paused, non-manual SLAs across workspaces and
+# evaluates each one under its own workspace RLS scope, so a caller cannot
+# choose a workspace.
+#
+# Required repository configuration
+#   Secret  KAIROS_SCHEDULER_TOKEN   must equal the deployment's
+#                                    KAIROS_SCHEDULER_TOKEN (generated with
+#                                    `openssl rand -hex 32`)
+#   Variable KAIROS_API_BASE_URL     optional; defaults to the deployed origin
+#                                    below
+#
+# Until the secret exists the job skips with a notice instead of failing every
+# hour. The in-database pg_cron path (KAIROS_CRON_SECRET) is unaffected.
+on:
+  schedule:
+    # Hourly at minute 5, to stay clear of the top-of-hour load spike.
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  # A sweep can outlive an hour; never run two at once.
+  group: freshness-sweep
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    env:
+      KAIROS_API_BASE_URL: ${{ vars.KAIROS_API_BASE_URL || 'https://data-lineage-engine-5i2x.vercel.app' }}
+      KAIROS_SCHEDULER_TOKEN: ${{ secrets.KAIROS_SCHEDULER_TOKEN }}
+    steps:
+      - name: Check scheduler configuration
+        if: env.KAIROS_SCHEDULER_TOKEN == ''
+        run: |
+          echo "::notice title=freshness-sweep skipped::KAIROS_SCHEDULER_TOKEN is not set; scheduled freshness is not running from Actions."
+
+      - name: Trigger the freshness sweep
+        if: env.KAIROS_SCHEDULER_TOKEN != ''
+        run: |
+          set -euo pipefail
+          response="$(curl -sS \
+            -X POST "$KAIROS_API_BASE_URL/api/v1/internal/freshness/run" \
+            -H "Authorization: Bearer $KAIROS_SCHEDULER_TOKEN" \
+            -H "Accept: application/json" \
+            -w '\n%{http_code}')"
+          status="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          echo "HTTP $status"
+          echo "$body"
+          case "$status" in
+            2??) ;;
+            *)
+              echo "::error title=freshness-sweep failed::HTTP $status from $KAIROS_API_BASE_URL"
+              exit 1
+              ;;
+          esac
