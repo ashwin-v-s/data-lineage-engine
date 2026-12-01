@@ -53,6 +53,10 @@ export default defineConfig({
       if (existsSync(sceneAssets)) {
         cpSync(sceneAssets, resolve(output, 'scene-assets'), { recursive: true });
       }
+      const downloads = resolve(frontendRoot, 'downloads');
+      if (existsSync(downloads)) {
+        cpSync(downloads, resolve(output, 'downloads'), { recursive: true });
+      }
     },
   }],
   server: {
