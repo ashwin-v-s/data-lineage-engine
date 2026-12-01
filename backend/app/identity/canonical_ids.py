@@ -77,7 +77,9 @@ def canonical_import_identity(asset: dict) -> tuple[str, str, str]:
             # A non-dbt namespace is the schema path already ("warehouse.raw"),
             # so keep it whole.  Qualified names depend on it.
             schema = namespace
-    return ("", schema[:200], canonical_asset_type(asset.get("type") or asset.get("asset_type")))
+    declared_database = metadata.get("database")
+    database = declared_database.strip() if isinstance(declared_database, str) else ""
+    return (database[:200], schema[:200], canonical_asset_type(asset.get("type") or asset.get("asset_type")))
 
 
 def normalize_identifier(name: str) -> str:

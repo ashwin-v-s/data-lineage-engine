@@ -11,6 +11,13 @@ CREATE SCHEMA analytics AUTHORIZATION dbt_demo;
 
 SET ROLE dbt_demo;
 
+CREATE TABLE raw_enterprise.demo_run_batches (
+    batch_id UUID PRIMARY KEY,
+    airflow_run_id TEXT NOT NULL UNIQUE,
+    captured_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_name TEXT NOT NULL DEFAULT 'kairos_authenticated_demo'
+);
+
 CREATE TABLE raw_enterprise.customers (
     customer_id INTEGER PRIMARY KEY,
     full_name TEXT NOT NULL,
@@ -24,15 +31,25 @@ CREATE TABLE raw_enterprise.orders_feed (
     customer_id INTEGER NOT NULL REFERENCES raw_enterprise.customers(customer_id),
     order_date DATE NOT NULL,
     order_total NUMERIC(12, 2) NOT NULL,
-    order_status TEXT NOT NULL
+    order_status TEXT NOT NULL,
+    ingestion_batch_id UUID REFERENCES raw_enterprise.demo_run_batches(batch_id),
+    UNIQUE (ingestion_batch_id)
 );
+CREATE SEQUENCE raw_enterprise.orders_feed_order_id_seq START WITH 6001;
+ALTER TABLE raw_enterprise.orders_feed ALTER COLUMN order_id
+    SET DEFAULT nextval('raw_enterprise.orders_feed_order_id_seq');
 
 CREATE TABLE raw_enterprise.payments_feed (
     payment_id INTEGER PRIMARY KEY,
     order_id INTEGER NOT NULL REFERENCES raw_enterprise.orders_feed(order_id),
     payment_status TEXT NOT NULL,
-    settled_at TIMESTAMPTZ
+    settled_at TIMESTAMPTZ,
+    ingestion_batch_id UUID REFERENCES raw_enterprise.demo_run_batches(batch_id),
+    UNIQUE (ingestion_batch_id)
 );
+CREATE SEQUENCE raw_enterprise.payments_feed_payment_id_seq START WITH 9007;
+ALTER TABLE raw_enterprise.payments_feed ALTER COLUMN payment_id
+    SET DEFAULT nextval('raw_enterprise.payments_feed_payment_id_seq');
 
 INSERT INTO raw_enterprise.customers VALUES
     (101, 'Alex Example', 'alex@example.invalid', '2024-01-10', 'North'),
@@ -56,6 +73,11 @@ INSERT INTO raw_enterprise.payments_feed VALUES
     (9004, 5004, 'settled', '2024-04-02 15:15:00+00'),
     (9005, 5005, 'settled', '2024-04-03 09:25:00+00'),
     (9006, 5006, 'pending', NULL);
+
+SELECT setval('raw_enterprise.orders_feed_order_id_seq',
+    GREATEST((SELECT COALESCE(MAX(order_id), 6000) + 1 FROM raw_enterprise.orders_feed), 6001), false);
+SELECT setval('raw_enterprise.payments_feed_payment_id_seq',
+    GREATEST((SELECT COALESCE(MAX(payment_id), 9006) + 1 FROM raw_enterprise.payments_feed), 9007), false);
 
 RESET ROLE;
 SQL

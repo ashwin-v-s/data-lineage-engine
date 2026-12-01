@@ -721,6 +721,18 @@ def _insert_asset(cur, asset: dict[str, Any], source_kind: str, source_ref: str)
         ),
     )
     dataset_id = cur.fetchone()["id"]
+    # Preserve source declarations as metadata; they are not Kairos identity
+    # assignments. In particular, dbt owner strings/IDs must not populate the
+    # workspace's assigned owner columns.
+    cur.execute(
+        """
+        UPDATE dataset
+           SET database_name = COALESCE(NULLIF(%s, ''), database_name),
+               source_metadata = COALESCE(source_metadata, '{}'::jsonb) || %s::jsonb
+         WHERE id = %s::uuid
+        """,
+        (database_name, json.dumps(metadata, default=str), dataset_id),
+    )
     columns = metadata.get("columns", [])
     for column in columns if isinstance(columns, list) else []:
         if not isinstance(column, dict) or not isinstance(column.get("name"), str):
@@ -824,6 +836,39 @@ def _commit_import(
             dataset_ids: dict[str, str] = {}
             for asset in payload["assets"]:
                 dataset_ids[asset["id"]] = _insert_asset(cur, asset, source_kind, source_ref)
+            # Materialize dbt-declared domains/products in the authenticated
+            # workspace registry. These are source declarations: leave owner
+            # assignments null and keep steward approvals as human workflows.
+            for asset in payload["assets"]:
+                metadata = asset.get("metadata") if isinstance(asset.get("metadata"), dict) else {}
+                domain_name = metadata.get("domain")
+                product_name = metadata.get("data_product") or metadata.get("meta", {}).get("data_product") if isinstance(metadata.get("meta"), dict) else metadata.get("data_product")
+                if not isinstance(domain_name, str) or not domain_name.strip():
+                    continue
+                cur.execute(
+                    """INSERT INTO domain (workspace_id, name, description, created_by)
+                       VALUES (current_setting('kairos.workspace_id', true)::uuid, %s, '', %s::uuid)
+                       ON CONFLICT (workspace_id, name) DO UPDATE SET name = EXCLUDED.name
+                       RETURNING id::text""",
+                    (domain_name.strip()[:120], actor_user_id),
+                )
+                domain_id = cur.fetchone()["id"]
+                if isinstance(product_name, str) and product_name.strip():
+                    cur.execute(
+                        """INSERT INTO data_product (workspace_id, domain_id, name, description, status, created_by)
+                           VALUES (current_setting('kairos.workspace_id', true)::uuid, %s::uuid, %s, %s, 'DRAFT', %s::uuid)
+                           ON CONFLICT (workspace_id, name) DO UPDATE
+                               SET domain_id = COALESCE(data_product.domain_id, EXCLUDED.domain_id)
+                           RETURNING id::text""",
+                        (domain_id, product_name.strip()[:160], str(metadata.get("description") or "")[:2000], actor_user_id),
+                    )
+                    product_id = cur.fetchone()["id"]
+                    cur.execute(
+                        """INSERT INTO product_asset (workspace_id, product_id, dataset_id)
+                           VALUES (current_setting('kairos.workspace_id', true)::uuid, %s::uuid, %s::uuid)
+                           ON CONFLICT DO NOTHING""",
+                        (product_id, dataset_ids[asset["id"]]),
+                    )
             for index, relationship in enumerate(payload["relationships"]):
                 source_id = dataset_ids[relationship["source_id"]]
                 target_id = dataset_ids[relationship["target_id"]]

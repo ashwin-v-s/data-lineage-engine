@@ -7,7 +7,13 @@ sources:
     description: Synthetic point-of-sale and payment feeds in the isolated demo warehouse.
     meta:
       owner: data-platform
+      owner_id: demo:user:data-platform
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
       domain: Finance & Revenue
+      data_product: Revenue Operations
+      classification: SYNTHETIC_DEMO
     tables:
       - name: customers
         description: Synthetic customer records used only by this demo.
@@ -29,13 +35,25 @@ sources:
         columns:
           - name: payment_id
             tests: [unique, not_null]
+      - name: demo_run_batches
+        description: One synthetic, uniquely identified source batch per successful demo invocation.
+        columns:
+          - name: batch_id
+            tests: [unique, not_null]
+          - name: airflow_run_id
+            tests: [unique, not_null]
 
 models:
   - name: stg_customers
     description: Customer attributes selected for downstream analytics.
     meta:
       owner: customer-analytics
+      owner_id: demo:user:customer-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: customer-management
       domain: Customer Management
+      data_product: Customer 360
     columns:
       - name: customer_id
         tests: [unique, not_null]
@@ -46,7 +64,12 @@ models:
     description: Complete orders joined with settled payment evidence.
     meta:
       owner: finance-analytics
+      owner_id: demo:user:finance-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
       domain: Finance & Revenue
+      data_product: Revenue Operations
     columns:
       - name: order_id
         tests: [unique, not_null]
@@ -54,17 +77,42 @@ models:
     description: Daily revenue totals containing settled orders only.
     meta:
       owner: finance-analytics
+      owner_id: demo:user:finance-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
       domain: Finance & Revenue
+      data_product: Revenue Operations
     columns:
       - name: revenue_date
         tests: [not_null]
       - name: gross_revenue
         tests: [not_null]
+  - name: fct_demo_run_revenue
+    description: Revenue output grouped by the unique synthetic batch produced for each Airflow invocation.
+    meta:
+      owner: finance-analytics
+      owner_id: demo:user:finance-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
+      domain: Finance & Revenue
+      data_product: Revenue Operations
+    columns:
+      - name: batch_id
+        tests: [unique, not_null]
+      - name: airflow_run_id
+        tests: [not_null]
   - name: dim_customer_segments
     description: Customer lifetime spend and business segment.
     meta:
       owner: customer-analytics
+      owner_id: demo:user:customer-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: customer-management
       domain: Customer Management
+      data_product: Customer 360
     columns:
       - name: customer_id
         tests: [unique, not_null]

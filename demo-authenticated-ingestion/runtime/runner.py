@@ -2,9 +2,9 @@
 
 The dashboard is hosted and cannot start Docker, so this small stdlib service
 runs on the demo machine. On POST /run it brings the Compose stack up, unpauses
-and triggers the Airflow DAG, waits for the run to finish, then returns the
-OpenLineage events dbt produced so the browser can ingest them with the
-signed-in user's session.
+and triggers the Airflow DAG, then exposes the generated dbt manifest and
+run-results artifacts for authenticated browser import. The Airflow publisher
+sends OpenLineage directly to Kairos with its HMAC key.
 
 Run:  python runner.py
 Then open the dashboard and press "Run demo (dbt + Airflow)".
@@ -32,6 +32,17 @@ MAX_RUNTIME = int(os.environ.get("KAIROS_RUNNER_TIMEOUT", "900"))
 
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
+
+# Artifacts dbt build writes into dbt_project/target/. Served read-only to the
+# dashboard so the operator can open the manifest the run actually produced.
+ARTIFACTS = (
+    "manifest.json",
+    "run_results.json",
+    "graph_summary.json",
+    "semantic_manifest.json",
+    "catalog.json",
+)
+TARGET_DIR = ROOT / "dbt_project" / "target"
 
 
 def _docker() -> list[str]:
@@ -74,6 +85,93 @@ def _compose(*args: str, timeout: int = 300) -> str:
         ],
         timeout,
     )
+
+
+def _human_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _artifact_list() -> list[dict]:
+    files = []
+    for name in ARTIFACTS:
+        path = TARGET_DIR / name
+        if not path.is_file():
+            continue
+        stat = path.stat()
+        files.append({
+            "name": name,
+            "path": str(path),
+            "size": stat.st_size,
+            "size_human": _human_size(stat.st_size),
+            "modified_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(stat.st_mtime)),
+        })
+    return files
+
+
+def _summarize(events: list[dict]) -> dict:
+    """Describe what the finished dbt run produced, from its own artifacts."""
+    summary: dict = {
+        "target_dir": str(TARGET_DIR),
+        "invocation_id": None,
+        "dbt_version": None,
+        "generated_at": None,
+        "elapsed_seconds": None,
+        "models": [],
+        "tests": {"pass": 0, "warn": 0, "error": 0, "skipped": 0},
+        "events": len(events),
+        "start_events": sum(1 for e in events if e.get("eventType") == "START"),
+        "complete_events": sum(1 for e in events if e.get("eventType") == "COMPLETE"),
+        "artifacts": _artifact_list(),
+    }
+    results_path = TARGET_DIR / "run_results.json"
+    manifest_path = TARGET_DIR / "manifest.json"
+    if not results_path.is_file():
+        return summary
+    results_doc = json.loads(results_path.read_text(encoding="utf-8"))
+    metadata = results_doc.get("metadata") or {}
+    summary["invocation_id"] = metadata.get("invocation_id")
+    summary["dbt_version"] = metadata.get("dbt_version")
+    summary["generated_at"] = metadata.get("generated_at")
+    summary["elapsed_seconds"] = round(float(results_doc.get("elapsed_time") or 0), 2)
+
+    manifest_nodes: dict = {}
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_nodes = manifest.get("nodes") or {}
+
+    for result in results_doc.get("results") or []:
+        if not isinstance(result, dict):
+            continue
+        unique_id = str(result.get("unique_id") or "")
+        node = manifest_nodes.get(unique_id) or {}
+        resource_type = str(result.get("resource_type") or node.get("resource_type") or "").lower()
+        status = str(result.get("status") or "").lower()
+        if resource_type == "test":
+            if status in {"pass", "success"}:
+                summary["tests"]["pass"] += 1
+            elif status == "warn":
+                summary["tests"]["warn"] += 1
+            elif status in {"error", "fail", "runtime error"}:
+                summary["tests"]["error"] += 1
+            elif status in {"skipped", "skip"}:
+                summary["tests"]["skipped"] += 1
+            continue
+        if resource_type not in {"model", "seed", "snapshot"}:
+            continue
+        response = result.get("adapter_response") or {}
+        rows = response.get("rows_affected") if isinstance(response, dict) else None
+        summary["models"].append({
+            "name": str(node.get("name") or unique_id.rsplit(".", 1)[-1]),
+            "relation": result.get("relation_name") or node.get("relation_name"),
+            "materialized": node.get("config", {}).get("materialized") if isinstance(node.get("config"), dict) else None,
+            "rows": rows,
+            "status": status or "unknown",
+        })
+    return summary
 
 
 def _set(job: dict, **values) -> None:
@@ -127,9 +225,10 @@ def _run_job(job: dict) -> None:
         sys.path.insert(0, str(ROOT))
         import emit_openlineage  # noqa: E402  (local module next to this file)
 
-        events = emit_openlineage.build_events(ROOT / "dbt_project" / "target", run_id, "")
-        _set(job, status="done", step="done", events=events, event_count=len(events),
-             finished_at=time.time())
+        events = emit_openlineage.build_events(TARGET_DIR, run_id, "")
+        summary = _summarize(events)
+        _set(job, status="done", step="done", event_count=len(events),
+             summary=summary, finished_at=time.time())
     except Exception as exc:
         traceback.print_exc()
         _set(job, status="failed", step="failed", error=str(exc), finished_at=time.time())
@@ -161,6 +260,20 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             return self._send(200, {"ok": True, "root": str(ROOT), "dag": DAG_ID, "docker": _docker()})
+        if parsed.path == "/artifact":
+            name = (parse_qs(parsed.query).get("name") or [""])[0]
+            path = TARGET_DIR / name
+            if name not in ARTIFACTS or not path.is_file():
+                return self._send(404, {"error": "unknown artifact"})
+            data = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if parsed.path == "/status":
             job_id = (parse_qs(parsed.query).get("job_id") or [""])[0]
             with LOCK:

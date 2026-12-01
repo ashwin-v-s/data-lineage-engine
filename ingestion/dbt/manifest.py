@@ -207,6 +207,8 @@ def parse_dbt_manifest(
                         "name": column_name[:256],
                         "data_type": column.get("data_type") if isinstance(column.get("data_type"), str) else None,
                         "description": column.get("description") if isinstance(column.get("description"), str) else None,
+                        "meta": column.get("meta") if isinstance(column.get("meta"), dict) else {},
+                        "tests": column.get("tests") if isinstance(column.get("tests"), list) else [],
                     })
         tags = raw_resource.get("tags", [])
         if not isinstance(tags, list):
@@ -237,6 +239,19 @@ def parse_dbt_manifest(
         declared_domain = meta.get("domain") or meta.get("business_domain")
         if isinstance(declared_domain, str) and declared_domain.strip():
             asset_metadata["domain"] = declared_domain.strip()
+        # IDs in dbt meta are declarations from the source project, not Kairos
+        # user UUIDs or stewardship approvals. Keep the provenance explicit.
+        for source_key, target_key in (
+            ("owner_id", "declared_owner_id"),
+            ("steward", "declared_steward"),
+            ("steward_id", "declared_steward_id"),
+            ("domain_id", "declared_domain_id"),
+            ("data_product", "declared_data_product"),
+            ("classification", "declared_classification"),
+        ):
+            value = meta.get(source_key)
+            if isinstance(value, str) and value.strip():
+                asset_metadata[target_key] = value.strip()
         assets.append({
             "id": asset_id,
             "qualified_name": qname,
