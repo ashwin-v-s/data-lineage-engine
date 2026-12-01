@@ -8,6 +8,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+import tkinter as tk
 from tkinter import BOTH, END, LEFT, RIGHT, StringVar, Tk, filedialog, messagebox
 from tkinter import ttk
 
@@ -99,48 +100,147 @@ def _perform_import(base_url: str, token: str, folder_name: str, content: dict) 
 
 
 class ConnectorWindow:
+    COLORS = {
+        "bg": "#F3F4F6", "surface": "#FFFFFF", "ink": "#0B0B0C",
+        "muted": "#5F6368", "line": "#DADCE0", "blue": "#4285F4",
+        "blue_tint": "#E8F0FE", "yellow": "#FBBC04", "green": "#34A853",
+        "green_tint": "#E3F4E8", "red_tint": "#FDECEA", "code": "#ECEEF1",
+    }
+
     def __init__(self):
         self.root = Tk()
         self.root.title("Kairos Local Connector")
-        self.root.geometry("690x560")
-        self.root.minsize(560, 460)
+        self.root.geometry("980x740")
+        self.root.minsize(760, 620)
+        self.root.configure(background=self.COLORS["bg"])
         self.folder = None
         self.bundle = None
         self.token = StringVar()
         self.url = StringVar(value="https://data-lineage-engine-5i2x.vercel.app")
         self.status = StringVar(value="Choose a folder you are authorized to scan.")
+        self.folder_label = StringVar(value="No folder selected")
+        self.file_count = StringVar(value="0 FILES")
+        self._configure_styles()
         self._build()
 
+    def _configure_styles(self):
+        c = self.COLORS
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("TFrame", background=c["bg"])
+        style.configure("TLabel", background=c["bg"], foreground=c["ink"], font=("Segoe UI", 10))
+        style.configure("Eyebrow.TLabel", background=c["blue_tint"], font=("Consolas", 9, "bold"), foreground=c["muted"])
+        style.configure("HeroTitle.TLabel", background=c["blue_tint"], font=("Segoe UI", 22, "bold"), foreground=c["ink"])
+        style.configure("HeroCopy.TLabel", background=c["blue_tint"], font=("Segoe UI", 10), foreground=c["muted"])
+        style.configure("Field.TLabel", background=c["surface"], font=("Consolas", 9, "bold"), foreground=c["muted"])
+        style.configure("TEntry", fieldbackground=c["surface"], foreground=c["ink"], insertcolor=c["ink"],
+                        bordercolor=c["ink"], lightcolor=c["ink"], darkcolor=c["ink"], borderwidth=2, padding=(10, 8))
+        style.map("TEntry", bordercolor=[("focus", c["blue"])], lightcolor=[("focus", c["blue"])])
+        style.configure("TButton", font=("Segoe UI", 10, "bold"), padding=(14, 10), background=c["surface"],
+                        foreground=c["ink"], bordercolor=c["ink"], lightcolor=c["ink"], darkcolor=c["ink"], borderwidth=2)
+        style.map("TButton", background=[("active", c["blue_tint"]), ("disabled", c["code"])],
+                  foreground=[("disabled", c["muted"])])
+        style.configure("Primary.TButton", background=c["yellow"], foreground=c["ink"],
+                        font=("Segoe UI", 10, "bold"), padding=(16, 10), borderwidth=2)
+        style.map("Primary.TButton", background=[("active", "#FFD54F"), ("disabled", c["code"])])
+        style.configure("Treeview", background=c["surface"], fieldbackground=c["surface"], foreground=c["ink"],
+                        font=("Segoe UI", 10), rowheight=32, bordercolor=c["ink"], borderwidth=1)
+        style.map("Treeview", background=[("selected", c["blue_tint"])], foreground=[("selected", c["ink"])])
+        style.configure("Treeview.Heading", background=c["code"], foreground=c["ink"],
+                        font=("Consolas", 9, "bold"), padding=(10, 9), bordercolor=c["ink"], borderwidth=1)
+        style.map("Treeview.Heading", background=[("active", c["blue_tint"])])
+        style.configure("Vertical.TScrollbar", background=c["code"], troughcolor=c["bg"],
+                        bordercolor=c["ink"], arrowcolor=c["ink"])
+
     def _build(self):
-        frame = ttk.Frame(self.root, padding=22)
-        frame.pack(fill=BOTH, expand=True)
-        ttk.Label(frame, text="KAIROS LOCAL CONNECTOR", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        ttk.Label(frame, text="Connect an authorized folder", font=("Segoe UI", 20, "bold")).pack(anchor="w", pady=(8, 4))
-        ttk.Label(frame, text="Kairos reads files from the folder you select. It never edits or deletes source files.", wraplength=620).pack(anchor="w", pady=(0, 18))
-        ttk.Label(frame, text="Kairos workspace").pack(anchor="w")
-        ttk.Entry(frame, textvariable=self.url).pack(fill="x", pady=(4, 12))
-        ttk.Label(frame, text="One-time connector key (created in Workspace administration)").pack(anchor="w")
-        ttk.Entry(frame, textvariable=self.token, show="•").pack(fill="x", pady=(4, 12))
-        controls = ttk.Frame(frame)
-        controls.pack(fill="x")
+        c = self.COLORS
+        outer = tk.Frame(self.root, background=c["bg"], padx=30, pady=24)
+        outer.pack(fill=BOTH, expand=True)
+        outer.grid_columnconfigure(0, weight=1)
+        outer.grid_rowconfigure(3, weight=1)
+
+        top = tk.Frame(outer, background=c["bg"])
+        top.grid(row=0, column=0, sticky="ew", pady=(0, 18))
+        tk.Label(top, text="K", width=2, background=c["yellow"], foreground=c["ink"],
+                 font=("Segoe UI", 15, "bold"), relief="solid", borderwidth=2, padx=5, pady=3).pack(side=LEFT, padx=(0, 11))
+        brand = tk.Frame(top, background=c["bg"])
+        brand.pack(side=LEFT, anchor="w")
+        tk.Label(brand, text="KAIROS", background=c["bg"], foreground=c["ink"], font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        tk.Label(brand, text="METADATA PLATFORM", background=c["bg"], foreground=c["muted"], font=("Consolas", 8)).pack(anchor="w")
+        tk.Label(top, text="LOCAL CONNECTOR  ·  READ ONLY", background=c["green_tint"], foreground=c["ink"],
+                 font=("Consolas", 9, "bold"), padx=12, pady=8, relief="solid", borderwidth=2).pack(side=RIGHT)
+
+        shadow = tk.Frame(outer, background=c["ink"])
+        shadow.grid(row=1, column=0, sticky="ew", pady=(0, 20))
+        hero = tk.Frame(shadow, background=c["blue_tint"], padx=24, pady=18,
+                        highlightbackground=c["ink"], highlightthickness=2)
+        hero.pack(fill="both", expand=True, padx=(0, 4), pady=(0, 4))
+        ttk.Label(hero, text="CONNECT YOUR FILE REPOSITORY", style="Eyebrow.TLabel").pack(anchor="w")
+        ttk.Label(hero, text="Scan an authorized folder", style="HeroTitle.TLabel").pack(anchor="w", pady=(7, 2))
+        ttk.Label(hero, text="Kairos reads only the folder you choose. Your original files are never changed or deleted.",
+                  style="HeroCopy.TLabel", wraplength=850).pack(anchor="w")
+
+        access = tk.Frame(outer, background=c["surface"], padx=20, pady=16,
+                          highlightbackground=c["ink"], highlightthickness=2)
+        access.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        access.grid_columnconfigure(0, weight=1)
+        ttk.Label(access, text="KAIROS WORKSPACE", style="Field.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Entry(access, textvariable=self.url).grid(row=1, column=0, sticky="ew", pady=(5, 13))
+        ttk.Label(access, text="INGEST-ONLY CONNECTOR KEY", style="Field.TLabel").grid(row=2, column=0, sticky="w")
+        ttk.Entry(access, textvariable=self.token, show="•").grid(row=3, column=0, sticky="ew", pady=(5, 0))
+
+        repository = tk.Frame(outer, background=c["surface"], padx=18, pady=14,
+                              highlightbackground=c["ink"], highlightthickness=2)
+        repository.grid(row=3, column=0, sticky="nsew", pady=(0, 14))
+        repository.grid_columnconfigure(0, weight=1)
+        repository.grid_rowconfigure(2, weight=1)
+        repo_head = tk.Frame(repository, background=c["surface"])
+        repo_head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        tk.Label(repo_head, text="SELECTED REPOSITORY", background=c["surface"], foreground=c["muted"],
+                 font=("Consolas", 9, "bold")).pack(side=LEFT)
+        tk.Label(repo_head, textvariable=self.file_count, background=c["yellow"], foreground=c["ink"],
+                 font=("Consolas", 9, "bold"), padx=10, pady=4, relief="solid", borderwidth=1).pack(side=RIGHT)
+        tk.Label(repository, textvariable=self.folder_label, background=c["surface"], foreground=c["ink"],
+                 font=("Segoe UI", 11, "bold"), anchor="w").grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
+        table = tk.Frame(repository, background=c["surface"])
+        table.grid(row=2, column=0, sticky="nsew")
+        table.grid_columnconfigure(0, weight=1)
+        table.grid_rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(table, columns=("kind", "bytes"), show="tree headings", height=8)
+        self.tree.heading("#0", text="RELATIVE FILE PATH", anchor="w")
+        self.tree.heading("kind", text="TYPE", anchor="w")
+        self.tree.heading("bytes", text="SIZE", anchor="e")
+        self.tree.column("#0", minwidth=240, width=520, stretch=True)
+        self.tree.column("kind", minwidth=80, width=120, stretch=False)
+        self.tree.column("bytes", minwidth=90, width=120, anchor="e", stretch=False)
+        scrollbar = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        controls = tk.Frame(outer, background=c["bg"])
+        controls.grid(row=4, column=0, sticky="ew", pady=(0, 12))
         ttk.Button(controls, text="Choose folder", command=self.choose_folder).pack(side=LEFT)
-        ttk.Button(controls, text="Scan folder", command=self.scan).pack(side=LEFT, padx=8)
-        ttk.Button(controls, text="Import selected folder", command=self.import_folder).pack(side=RIGHT)
-        self.tree = ttk.Treeview(frame, columns=("kind", "bytes"), show="tree headings", height=13)
-        self.tree.heading("#0", text="Relative file path")
-        self.tree.heading("kind", text="Type")
-        self.tree.heading("bytes", text="Size")
-        self.tree.column("kind", width=100)
-        self.tree.column("bytes", width=100, anchor="e")
-        self.tree.pack(fill=BOTH, expand=True, pady=14)
-        ttk.Label(frame, textvariable=self.status, wraplength=620).pack(anchor="w")
-        ttk.Label(frame, text="Only file metadata and supported text artifacts are sent after you select Import. Binary contents stay on this computer.", wraplength=620).pack(anchor="w", pady=(10, 0))
+        ttk.Button(controls, text="Scan folder", command=self.scan).pack(side=LEFT, padx=(9, 0))
+        ttk.Button(controls, text="Import selected folder", style="Primary.TButton", command=self.import_folder).pack(side=RIGHT)
+
+        status = tk.Frame(outer, background=c["blue_tint"], padx=12, pady=9,
+                          highlightbackground=c["ink"], highlightthickness=1)
+        status.grid(row=5, column=0, sticky="ew")
+        tk.Label(status, textvariable=self.status, background=c["blue_tint"], foreground=c["ink"],
+                 font=("Segoe UI", 9), anchor="w", justify="left", wraplength=850).pack(fill="x")
+        tk.Label(outer, text="Preview stays local · Import sends one confirmed batch · Binary contents stay on this device",
+                 background=c["bg"], foreground=c["muted"], font=("Consolas", 8)).grid(row=6, column=0, sticky="w", pady=(9, 0))
 
     def choose_folder(self):
         selected = filedialog.askdirectory(title="Select a repository folder (read-only)")
         if selected:
             self.folder = Path(selected)
             self.bundle = None
+            self.folder_label.set(str(self.folder))
+            self.file_count.set("READY TO SCAN")
+            self.tree.delete(*self.tree.get_children())
             self.status.set(f"Selected {self.folder.name}. Choose Scan folder to inspect it locally.")
 
     def scan(self):
@@ -152,9 +252,11 @@ class ConnectorWindow:
             self.tree.delete(*self.tree.get_children())
             for item in self.bundle["files"]:
                 self.tree.insert("", END, text=item["path"], values=(Path(item["path"]).suffix.upper().lstrip(".") or "FILE", f"{item['size_bytes']:,} B"))
+            self.file_count.set(f"{len(self.bundle['files'])} FILES")
             self.status.set(f"Scan complete: {len(self.bundle['files'])} files. Nothing has been sent yet.")
         except Exception as exc:
             self.bundle = None
+            self.file_count.set("SCAN FAILED")
             messagebox.showerror("Scan failed", str(exc))
 
     def import_folder(self):
@@ -174,7 +276,7 @@ class ConnectorWindow:
         try:
             preview, commit = _perform_import(self.url.get().strip(), token, self.folder.name, self.bundle)
             summary = commit.get("summary", {})
-            self.root.after(0, self.status.set, f"Imported {len(self.bundle['files'])} files: {summary.get('persisted_assets', preview.get('preview', {}).get('assets', 0))} assets and {summary.get('persisted_relationships', 0)} declared dependencies.")
+            self.root.after(0, self.status.set, f"Import complete · {len(self.bundle['files'])} files · {summary.get('persisted_assets', preview.get('preview', {}).get('assets', 0))} assets · {summary.get('persisted_relationships', 0)} declared dependencies")
         except Exception as exc:
             self.root.after(0, self.status.set, f"Import failed: {exc}")
 
