@@ -3,6 +3,11 @@ import { expect, test } from '@playwright/test';
 /**
  * Browser honesty gate (M5 handout B1 + B2).
  *
+ * NOTE: This spec is EXCLUDED from the CI shell-smoke suite (see playwright.config.js
+ * testIgnore). It requires a running backend and is designed for manual execution
+ * against the deployed URL. Run it with:
+ *   BASE_URL=https://data-lineage-engine-mu.vercel.app npx playwright test e2e/claims.spec.js
+ *
  * Asserts that:
  *  1. No screen labelled "persisted / live / connected" renders while zero
  *     authenticated data requests have succeeded.
