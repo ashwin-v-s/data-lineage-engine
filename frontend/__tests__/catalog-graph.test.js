@@ -79,6 +79,18 @@ describe('buildGraph', () => {
     expect(type).toBe('DATASET');
   });
 
+  it('uses a source-declared owner when no assigned owner exists', () => {
+    const response = catalogResponse({
+      assets: [{
+        id: 'dbt-model', asset_type: 'MODEL', qualified_name: 'dbt/proj/model.orders',
+        metadata: { owner: 'analytics-engineering' }, owner_name: null,
+      }],
+      edges: [],
+    });
+
+    expect(buildGraph(response).assets[0].owner).toBe('analytics-engineering');
+  });
+
   it('counts relationships whose endpoints are not in the payload', () => {
     const payload = catalogResponse({
       edges: [

@@ -83,6 +83,11 @@ def _regclass(table: str | None):
     return ("to_regclass", lambda stmts, params: [(table,)])
 
 
+def _scope_constraint(allows_ingest: bool):
+    scopes = "'read', 'ingest'" if allows_ingest else "'read'"
+    return ("pg_get_constraintdef", lambda stmts, params: [(f"CHECK (scopes <@ ARRAY[{scopes}]::text[])",)])
+
+
 def _role(role: str):
     return ("SELECT role", lambda stmts, params: [(role,)])
 
@@ -157,6 +162,7 @@ def test_create_api_key_returns_secret_once_and_stores_only_hash(client, monkeyp
 
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("admin"),
         ("SELECT id::text, revoked_at", lambda stmts, params: []),
         ("INSERT INTO workspace_api_key", insert),
@@ -174,10 +180,50 @@ def test_create_api_key_returns_secret_once_and_stores_only_hash(client, monkeyp
     assert body["token"] not in [str(value) for value in params]
 
 
+def test_create_ingest_key_stores_only_ingest_scope(client, monkeypatch):
+    created = ("key-ingest", "Kairos Local Connector", "kairos_sk_abc123de", ["ingest"], datetime.now(timezone.utc), None, None)
+    conn = _Conn(
+        _regclass("workspace_api_key"), _role("admin"),
+        _scope_constraint(True),
+        ("SELECT id::text, revoked_at", lambda stmts, params: []),
+        ("INSERT INTO workspace_api_key", lambda stmts, params: [created]),
+    )
+    _use_all(monkeypatch, conn, ak, m)
+
+    response = client.post("/api/v1/api-keys", json={"name": "Kairos Local Connector", "scope": "ingest"})
+
+    assert response.status_code == 201
+    assert response.json()["key"]["scopes"] == ["ingest"]
+    sql, params = next((sql, params) for sql, params in conn.cursor_obj.stmts if "INSERT INTO workspace_api_key" in sql)
+    assert "ARRAY[%s]::text[]" in sql
+    assert params[3] == "ingest"
+
+
+def test_create_ingest_key_works_with_legacy_read_only_constraint(client, monkeypatch):
+    internal_name = "__kairos_ingest_only__:Kairos Local Connector"
+    created = ("key-ingest", internal_name, "kairos_sk_abc123de", ["read"], datetime.now(timezone.utc), None, None)
+    conn = _Conn(
+        _regclass("workspace_api_key"), _scope_constraint(False), _role("admin"),
+        ("SELECT id::text, revoked_at", lambda stmts, params: []),
+        ("INSERT INTO workspace_api_key", lambda stmts, params: [created]),
+    )
+    _use_all(monkeypatch, conn, ak, m)
+
+    response = client.post("/api/v1/api-keys", json={"name": "Kairos Local Connector", "scope": "ingest"})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["key"]["name"] == "Kairos Local Connector"
+    assert response.json()["key"]["scopes"] == ["ingest"]
+    sql, params = next((sql, params) for sql, params in conn.cursor_obj.stmts if "INSERT INTO workspace_api_key" in sql)
+    assert params[0] == internal_name
+    assert params[3] == "read"
+
+
 def test_duplicate_active_key_name_conflicts(client, monkeypatch):
     active = ("key-1", None)
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("owner"),
         ("SELECT id::text, revoked_at", lambda stmts, params: [active]),
     )
@@ -196,6 +242,7 @@ def test_revoked_key_name_can_be_replaced_without_reviving_old_secret(client, mo
 
     conn = _Conn(
         _regclass("workspace_api_key"),
+        _scope_constraint(False),
         _role("owner"),
         ("SELECT id::text, revoked_at", lambda stmts, params: [revoked]),
         ("UPDATE workspace_api_key", update),
@@ -208,7 +255,8 @@ def test_revoked_key_name_can_be_replaced_without_reviving_old_secret(client, mo
     assert body["key"]["revoked_at"] is None
     sql, params = next((s, p) for s, p in conn.cursor_obj.stmts if "UPDATE workspace_api_key" in s)
     assert params[1] == hashlib.sha256(body["token"].encode()).hexdigest()
-    assert params[3] == "key-1"
+    assert params[2] == "read"
+    assert params[4] == "key-1"
 
 
 def test_list_api_keys_never_returns_a_secret(client, monkeypatch):
@@ -295,6 +343,50 @@ def test_api_key_read_surface_covers_catalog_and_assets_only():
         assert path_allowed(path), path
     for path in ("/api/v1/members", "/api/v1/assets-malicious", "/api/v1/catalogx", "/health"):
         assert not path_allowed(path), path
+
+
+def test_ingest_key_can_only_post_folder_preview_and_commit():
+    from backend.app.services.api_keys import path_allowed
+
+    assert path_allowed("/api/v1/ingest/preview", ("ingest",), "POST")
+    assert path_allowed("/api/v1/ingest/commit", ("ingest",), "POST")
+    assert not path_allowed("/api/v1/catalog", ("ingest",), "GET")
+    assert not path_allowed("/api/v1/ingest/openlineage", ("ingest",), "POST")
+    assert not path_allowed("/api/v1/webhooks", ("ingest",), "POST")
+
+
+def test_ingest_key_authenticates_folder_preview_route(key_client, monkeypatch, workspace_scope):
+    from backend.app.api.routes import ingest as ingest_route
+
+    monkeypatch.setattr(dbmod, "authenticate_api_key", lambda _secret_hash: {
+        "key_id": "key-ingest", "workspace_id": WORKSPACE,
+        "name": "__kairos_ingest_only__:Kairos Local Connector", "scopes": ["read"], "last_used_at": None,
+    })
+
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, *_args): pass
+        def fetchone(self): return {"import_run": "import_run"}
+
+    class Conn:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def cursor(self, **_kwargs): return Cursor()
+
+    monkeypatch.setattr(ingest_route, "get_conn", Conn)
+    response = key_client.post(
+        "/api/v1/ingest/preview",
+        json={"kind": "folder_bundle", "filename": "repo", "content": {"files": [
+            {"path": "README.txt", "content": "hello", "binary": False, "size_bytes": 5,
+             "sha256": hashlib.sha256(b"hello").hexdigest()}
+        ]}},
+        headers={"Authorization": f"Bearer {KEY_TOKEN}"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["preview"]["assets"] == 1
+    assert response.json()["commit_ready"] is True
 
 
 def test_api_key_cannot_reach_unlisted_endpoints(key_client, monkeypatch, workspace_scope):

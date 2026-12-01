@@ -1,0 +1,84 @@
+version: 2
+
+sources:
+  - name: enterprise
+    database: revenue_demo
+    schema: raw_enterprise
+    description: Synthetic point-of-sale and payment feeds in the isolated demo warehouse.
+    meta:
+      owner: data-platform
+      domain: Finance & Revenue
+    tables:
+      - name: customers
+        description: Synthetic customer records used only by this demo.
+        columns:
+          - name: customer_id
+            tests: [unique, not_null]
+          - name: email
+            meta:
+              classification: PII_SOURCE
+      - name: orders_feed
+        description: Synthetic order ledger.
+        columns:
+          - name: order_id
+            tests: [unique, not_null]
+          - name: customer_id
+            tests: [not_null]
+      - name: payments_feed
+        description: Synthetic payment settlement feed.
+        columns:
+          - name: payment_id
+            tests: [unique, not_null]
+
+models:
+  - name: stg_customers
+    description: Customer attributes selected for downstream analytics.
+    meta:
+      owner: customer-analytics
+      domain: Customer Management
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+      - name: email
+        meta:
+          classification: PII_SOURCE
+  - name: stg_orders_enriched
+    description: Complete orders joined with settled payment evidence.
+    meta:
+      owner: finance-analytics
+      domain: Finance & Revenue
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+  - name: fct_daily_revenue
+    description: Daily revenue totals containing settled orders only.
+    meta:
+      owner: finance-analytics
+      domain: Finance & Revenue
+    columns:
+      - name: revenue_date
+        tests: [not_null]
+      - name: gross_revenue
+        tests: [not_null]
+  - name: dim_customer_segments
+    description: Customer lifetime spend and business segment.
+    meta:
+      owner: customer-analytics
+      domain: Customer Management
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+      - name: customer_segment
+        tests: [not_null]
+
+exposures:
+  - name: daily_revenue_kpi
+    type: dashboard
+    label: CFO Daily Revenue KPI
+    maturity: high
+    description: Daily settled-revenue output for the demo executive dashboard.
+    owner:
+      name: finance-analytics
+      email: finance-analytics@example.invalid
+    depends_on:
+      - ref('fct_daily_revenue')

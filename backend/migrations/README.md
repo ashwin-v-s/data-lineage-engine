@@ -34,6 +34,7 @@ shared **Supabase Postgres** project.
 | 0017_stewardship_requests | Workspace access requests and glossary proposals | Applied to shared Supabase (2026-11-19) |
 | 0018_dataset_identity_reconciliation | One row per logical dataset, canonical identity, merge function | Applied to shared Supabase (2026-11-23) |
 | 0019_trust_collaboration | Asset certification, discussions and engagement counters | Applied to shared Supabase (2026-11-26) — `verify_applied.py` and `verify_rls.py` PASS |
+| 0021_dataset_source_metadata | Safe source-declared asset metadata, including dbt owner/domain | Pending |
 
 
 
@@ -55,6 +56,7 @@ server is optional for offline/research work and is not the shared product DB.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0001_core.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0002_audit_ownership_metadata.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0003_personal_workspaces.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0021_dataset_source_metadata.sql
 ```
 
 ## Current Migrations
@@ -313,6 +315,18 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0019_trust_collabo
 
 After applying, verify the new tables with
 `python scripts/db/verify_rls.py --table asset_certification asset_discussion asset_engagement`.
+
+### 0022_ingest_only_connector_keys.sql
+
+**Status:** pending, optional compatibility upgrade. Current application
+versions can issue ingest-only keys on databases with the older read-only
+constraint by storing a reserved internal key-name marker; authentication still
+allows only the folder-import preview and commit routes. Applying this
+migration lets new keys store `ingest` directly in the scopes array.
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0022_ingest_only_connector_keys.sql
+```
 
 ---
 

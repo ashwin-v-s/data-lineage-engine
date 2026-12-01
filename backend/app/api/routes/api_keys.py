@@ -1,6 +1,6 @@
 """Workspace API keys (migration 0016).
 
-Owners and admins mint read-only keys for machine clients.  The secret is
+Owners and admins mint scoped keys for machine clients. The secret is
 returned once at creation; afterwards only its display prefix, scopes and use
 timestamps are readable.  Authentication itself lives in ``backend.app.auth``,
 which resolves a ``kairos_sk_`` bearer token against the stored hash.
@@ -12,6 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg2 import Error as PostgresError
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from backend.app.api.routes.membership import require_role
 from backend.app.auth import require_user
@@ -21,6 +22,7 @@ from backend.app.services.api_keys import generate_api_key
 router = APIRouter(prefix="/api-keys", tags=["api-keys"], dependencies=[Depends(require_user)])
 
 _UNPROVISIONED_DETAIL = "API keys are not provisioned (migration 0016 not applied)"
+_LEGACY_INGEST_KEY_PREFIX = "__kairos_ingest_only__:"
 
 
 def _table_missing(cur, table: str) -> bool:
@@ -31,14 +33,23 @@ def _table_missing(cur, table: str) -> bool:
 
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    scope: Literal["read", "ingest"] = "read"
 
 
 def _serialise(row) -> dict:
+    name = row[1]
+    scopes = list(row[3] or [])
+    # Older deployments constrain the stored scope array to ['read']. In that
+    # schema, the reserved internal name prefix carries the ingest-only grant;
+    # auth.py still limits the key to the two import POST routes.
+    if isinstance(name, str) and name.startswith(_LEGACY_INGEST_KEY_PREFIX) and scopes == ["read"]:
+        name = name[len(_LEGACY_INGEST_KEY_PREFIX):]
+        scopes = ["ingest"]
     return {
         "id": row[0],
-        "name": row[1],
+        "name": name,
         "prefix": row[2],
-        "scopes": list(row[3] or []),
+        "scopes": scopes,
         "created_at": row[4].isoformat() if row[4] else None,
         "last_used_at": row[5].isoformat() if row[5] else None,
         "revoked_at": row[6].isoformat() if row[6] else None,
@@ -96,11 +107,27 @@ def read_own_key(user: dict = Depends(require_user)):
 def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
     token, prefix, secret_hash = generate_api_key()
     actor_id = user.get("id") or user.get("sub")
+    if body.name.strip().startswith(_LEGACY_INGEST_KEY_PREFIX):
+        raise HTTPException(status_code=422, detail="This key name uses a reserved prefix.")
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 if _table_missing(cur, "workspace_api_key"):
                     raise HTTPException(status_code=503, detail=_UNPROVISIONED_DETAIL)
+                cur.execute(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid = 'public.workspace_api_key'::regclass "
+                    "AND conname = 'workspace_api_key_scopes_check'"
+                )
+                scope_constraint = cur.fetchone()
+                accepts_ingest_scope = bool(
+                    scope_constraint and "'ingest'" in str(scope_constraint[0])
+                )
+                stored_name = body.name.strip()
+                stored_scope = body.scope
+                if body.scope == "ingest" and not accepts_ingest_scope:
+                    stored_name = _LEGACY_INGEST_KEY_PREFIX + stored_name
+                    stored_scope = "read"
                 # Revoking a key keeps its audit row, so the name is normally
                 # still present.  Reusing the name must rotate that row instead
                 # of failing as a duplicate: the UI promises a lost key can be
@@ -110,10 +137,10 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                     SELECT id::text, revoked_at
                     FROM workspace_api_key
                     WHERE workspace_id = current_setting('kairos.workspace_id', true)::uuid
-                      AND name = %s
+                      AND name IN (%s, %s)
                     FOR UPDATE
                     """,
-                    (body.name.strip(),),
+                    (body.name.strip(), _LEGACY_INGEST_KEY_PREFIX + body.name.strip()),
                 )
                 existing = cur.fetchone()
                 if existing and existing[1] is None:
@@ -124,7 +151,7 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                         UPDATE workspace_api_key
                            SET token_prefix = %s,
                                secret_hash = %s,
-                               scopes = ARRAY['read']::text[],
+                               scopes = ARRAY[%s]::text[],
                                created_by = %s::uuid,
                                created_at = now(),
                                last_used_at = NULL,
@@ -132,7 +159,7 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                          WHERE id = %s::uuid
                         RETURNING id::text, name, token_prefix, scopes, created_at, last_used_at, revoked_at
                         """,
-                        (prefix, secret_hash, str(actor_id), existing[0]),
+                        (prefix, secret_hash, stored_scope, str(actor_id), existing[0]),
                     )
                 else:
                     cur.execute(
@@ -141,11 +168,11 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                             (workspace_id, name, token_prefix, secret_hash, scopes, created_by)
                         VALUES (
                             current_setting('kairos.workspace_id', true)::uuid,
-                            %s, %s, %s, ARRAY['read']::text[], %s::uuid
+                            %s, %s, %s, ARRAY[%s]::text[], %s::uuid
                         )
                         RETURNING id::text, name, token_prefix, scopes, created_at, last_used_at, revoked_at
                         """,
-                        (body.name.strip(), prefix, secret_hash, str(actor_id)),
+                        (stored_name, prefix, secret_hash, stored_scope, str(actor_id)),
                     )
                 row = cur.fetchone()
     except PostgresError as exc:

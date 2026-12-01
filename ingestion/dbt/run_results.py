@@ -199,6 +199,7 @@ def parse_dbt_run_results(
     invocation_id = metadata.get("invocation_id")
     generated_at = metadata.get("generated_at")
     dbt_schema_version = metadata.get("dbt_schema_version")
+    project_name = metadata.get("project_name")
 
     # ── Results array ─────────────────────────────────────────────────────
     raw_results = document.get("results")
@@ -251,6 +252,10 @@ def parse_dbt_run_results(
         exec_time = raw_result.get("execution_time")
         if not isinstance(exec_time, (int, float)) or exec_time < 0:
             exec_time = None
+        timings = raw_result.get("timing")
+        timing_values = [item for item in timings if isinstance(item, dict)] if isinstance(timings, list) else []
+        started_at = next((item.get("started_at") for item in timing_values if item.get("started_at")), None)
+        completed_at = next((item.get("completed_at") for item in reversed(timing_values) if item.get("completed_at")), None)
 
         # Determine evidence type
         # Only COMPLETED (success/pass) nodes produce positive evidence.
@@ -291,6 +296,8 @@ def parse_dbt_run_results(
             "resource_type": resource_type,
             "status": status,
             "execution_time_seconds": exec_time,
+            "started_at": started_at,
+            "completed_at": completed_at,
             "evidence_type": evidence_type,
             "evidence_class": evidence_class,
             "never_proves": _NEVER_PROVES,
@@ -312,6 +319,7 @@ def parse_dbt_run_results(
         "adapter_version": ADAPTER_VERSION,
         "invocation_id": invocation_id,
         "generated_at": generated_at,
+        "project_name": project_name if isinstance(project_name, str) else None,
         "dbt_schema_version": dbt_schema_version,
         "results": parsed_results,
         "counts": counts,

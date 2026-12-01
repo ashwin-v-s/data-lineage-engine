@@ -1,0 +1,22 @@
+name: enterprise_revenue_demo
+version: "1.0.0"
+config-version: 2
+profile: enterprise_revenue_demo
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  enterprise_revenue_demo:
+    +materialized: table
+    staging:
+      +schema: staging
+      +tags: [demo, staging]
+    marts:
+      +schema: analytics
+      +tags: [demo, certified]

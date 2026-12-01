@@ -49,6 +49,7 @@ def _metadata(schema_version: str = "https://schemas.getdbt.com/dbt/run-results/
         "dbt_schema_version": schema_version,
         "invocation_id": "inv-abc-123",
         "generated_at": "2026-11-14T10:00:00.000Z",
+        "project_name": "revenue_demo",
     }
 
 
@@ -176,6 +177,7 @@ class TestRunResultsBasic:
         r = parse_dbt_run_results(_full_fixture())
         assert r.payload["invocation_id"] == "inv-abc-123"
         assert r.payload["generated_at"] == "2026-11-14T10:00:00.000Z"
+        assert r.payload["project_name"] == "revenue_demo"
         assert "v4" in r.payload["dbt_schema_version"]
 
     def test_r12_provenance_fields_present(self):
@@ -229,6 +231,39 @@ class TestRunResultsBasic:
 # ===========================================================================
 
 class TestManifestVersionPinning:
+
+    def test_dbt_owner_and_domain_are_promoted_for_catalog_display(self):
+        r = parse_dbt_manifest({
+            "metadata": {"dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v10.json"},
+            "nodes": {
+                "model.proj.orders": {
+                    "unique_id": "model.proj.orders", "name": "orders",
+                    "resource_type": "model", "package_name": "proj",
+                    "meta": {"owner": "analytics-engineering", "domain": "Finance"},
+                    "depends_on": {"nodes": []},
+                }
+            }, "sources": {}, "exposures": {},
+        })
+        assert r.ok
+        metadata = r.payload["assets"][0]["metadata"]
+        assert metadata["owner"] == "analytics-engineering"
+        assert metadata["domain"] == "Finance"
+        assert metadata["meta"]["owner"] == "analytics-engineering"
+
+    def test_dbt_exposure_structured_owner_is_promoted(self):
+        r = parse_dbt_manifest({
+            "metadata": {"dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v10.json"},
+            "nodes": {}, "sources": {},
+            "exposures": {"exposure.proj.dashboard": {
+                "unique_id": "exposure.proj.dashboard", "name": "dashboard",
+                "package_name": "proj", "owner": {"name": "Finance", "email": "f@example.com"},
+                "depends_on": {"nodes": []},
+            }},
+        })
+        assert r.ok
+        assert r.payload["assets"][0]["metadata"]["owner"] == {
+            "name": "Finance", "email": "f@example.com"
+        }
 
     def test_m1_v6_manifest_is_hard_rejected(self):
         r = parse_dbt_manifest({

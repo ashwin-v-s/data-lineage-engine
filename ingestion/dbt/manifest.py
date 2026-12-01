@@ -222,6 +222,21 @@ def parse_dbt_manifest(
             "meta": meta,
             "columns": column_summary,
         }
+        # dbt ownership is usually a team/role declared in `meta.owner`; an
+        # exposure may instead use dbt's structured `owner` object. Keep the
+        # original meta intact while promoting the useful catalog fields.
+        declared_owner = meta.get("owner")
+        if declared_owner is None:
+            declared_owner = raw_resource.get("owner")
+        if isinstance(declared_owner, str) and declared_owner.strip():
+            asset_metadata["owner"] = declared_owner.strip()
+        elif isinstance(declared_owner, dict):
+            owner_value = {k: v for k, v in declared_owner.items() if isinstance(v, str) and v.strip()}
+            if owner_value:
+                asset_metadata["owner"] = owner_value
+        declared_domain = meta.get("domain") or meta.get("business_domain")
+        if isinstance(declared_domain, str) and declared_domain.strip():
+            asset_metadata["domain"] = declared_domain.strip()
         assets.append({
             "id": asset_id,
             "qualified_name": qname,
