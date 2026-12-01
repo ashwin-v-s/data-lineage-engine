@@ -17,7 +17,7 @@ a = Analysis(
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [],
-    name='KairosConnector', debug=False, bootloader_ignore_signals=False,
+    name='KairosConnector', icon='kairos.ico', debug=False, bootloader_ignore_signals=False,
     strip=False, upx=True, console=False, disable_windowed_traceback=False,
     argv_emulation=False, target_arch=None, codesign_identity=None,
     entitlements_file=None,
