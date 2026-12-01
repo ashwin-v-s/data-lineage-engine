@@ -463,6 +463,116 @@ class TestDbtManifestPreview:
                 f"dbt relationships must use 'declared_dependency', got {rel['edge_type']!r}"
             )
 
+
+    def test_folder_bundle_combines_sql_csv_and_other_files_in_one_preview(self):
+        bundle = {
+            "files": [
+                {"path": "pipeline.sql", "content": SQL_FIXTURE},
+                {"path": "schema/orders.csv", "content": "order_id,customer_id\n1,2\n"},
+                {"path": "README.md", "content": "Folder documentation"},
+            ]
+        }
+        with patch("backend.app.api.routes.ingest.get_conn", side_effect=_preview_conn):
+            response = _preview("folder_bundle", bundle, "demo-folder")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["preview"]["assets"] > 3
+        assert body["preview"]["relationships"] > 0
+        assert body["preview"]["provenance"]["adapter"] == "kairos.folder_bundle"
+        assert {item["path"] for item in body["normalized"]["provenance"]["folder_files"]} == {
+            "pipeline.sql", "schema/orders.csv", "README.md"
+        }
+
+    def test_folder_bundle_rejects_the_whole_batch_if_one_file_is_invalid(self):
+        bundle = {"files": [
+            {"path": "pipeline.sql", "content": SQL_FIXTURE},
+            {"path": "broken.sql", "content": "CREATE TABLE"},
+        ]}
+        with patch("backend.app.api.routes.ingest.get_conn", side_effect=_preview_conn):
+            response = _preview("folder_bundle", bundle, "demo-folder")
+
+        assert response.status_code == 422
+        assert "broken.sql" in response.json()["detail"]["message"]
+
+    def test_run_results_preview_is_accepted_and_reports_generated_execution_rows(self):
+        artifact = {
+            "metadata": {
+                "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v4/run-results.json",
+                "invocation_id": "run-results-preview-1",
+                "project_name": "revenue_demo",
+                "generated_at": "2026-12-01T10:00:00Z",
+            },
+            "results": [{
+                "unique_id": "model.revenue_demo.daily_revenue",
+                "resource_type": "model",
+                "status": "success",
+                "execution_time": 1.2,
+                "timing": [{"name": "execute", "started_at": "2026-12-01T09:59:58Z", "completed_at": "2026-12-01T10:00:00Z"}],
+            }],
+        }
+        with patch("backend.app.api.routes.ingest.get_conn", side_effect=_preview_conn):
+            response = _preview("dbt_run_results", json.dumps(artifact), "run_results.json")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["preview"]["assets"] == 0
+        assert body["preview"]["dbt_runs"] == 1
+        assert body["preview"]["dbt_results"] == 1
+        assert body["normalized"]["dbt_run_results"][0]["project_name"] == "revenue_demo"
+
+    def test_run_results_commit_stores_pipeline_run_without_claiming_lineage(self):
+        artifact = {
+            "metadata": {
+                "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v4/run-results.json",
+                "invocation_id": "run-results-commit-1",
+                "project_name": "revenue_demo",
+                "generated_at": "2026-12-01T10:00:00Z",
+            },
+            "results": [{
+                "unique_id": "model.revenue_demo.daily_revenue",
+                "resource_type": "model",
+                "status": "success",
+                "timing": [{"started_at": "2026-12-01T09:59:58Z", "completed_at": "2026-12-01T10:00:00Z"}],
+            }],
+        }
+        rows = [
+            {"import_run": "import_run"}, None, {"id": str(uuid.uuid4())}, {"id": str(uuid.uuid4())}
+        ]
+        with patch("backend.app.api.routes.ingest.get_conn", side_effect=lambda: _Conn(_Cursor(rows=rows))):
+            response = _commit("dbt_run_results", json.dumps(artifact), "run_results.json")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["summary"]["persisted_dbt_runs"] == 1
+        assert body["summary"]["persisted_assets"] == 0
+        assert body["summary"]["persisted_relationships"] == 0
+
+    def test_folder_bundle_preserves_run_results_and_all_file_metadata_together(self):
+        run_results = {
+            "metadata": {
+                "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v4/run-results.json",
+                "invocation_id": "folder-run-1",
+                "project_name": "revenue_demo",
+                "generated_at": "2026-12-01T10:00:00Z",
+            },
+            "results": [{"unique_id": "model.revenue_demo.daily_revenue", "resource_type": "model", "status": "success"}],
+        }
+        bundle = {"files": [
+            {"path": "manifest.json", "content": json.dumps(DBT_FIXTURE)},
+            {"path": "target/run_results.json", "content": json.dumps(run_results)},
+        ]}
+        with patch("backend.app.api.routes.ingest.get_conn", side_effect=_preview_conn):
+            response = _preview("folder_bundle", bundle, "demo-project")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["preview"]["assets"] >= 3
+        assert body["preview"]["dbt_runs"] == 1
+        assert body["normalized"]["dbt_run_results"][0]["invocation_id"] == "folder-run-1"
+
+class TestDbtManifestRemainingPreview:
+
     def test_d7_model_carries_column_metadata(self):
         """The model asset must include order_id and amount column metadata."""
         with patch("backend.app.api.routes.ingest.get_conn", side_effect=_preview_conn):

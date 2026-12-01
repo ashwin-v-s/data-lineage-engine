@@ -40,6 +40,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -69,6 +70,7 @@ from backend.app.services.openlineage_ingest import (
     summarize_batch,
 )
 from ingestion.static_files import parse_static_file
+from ingestion.metadata_graph import parse_metadata_graph
 
 router = APIRouter(prefix="/ingest", tags=["ingestion"])
 
@@ -317,7 +319,7 @@ _RUN_COLUMNS = """
 
 class ImportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["metadata_graph", "sql_file", "dbt_manifest", "dbt_run_results",
+    kind: Literal["metadata_graph", "sql_file", "dbt_manifest", "dbt_run_results", "folder_bundle",
                    "mlflow_run", "rag_trace", "postgres_query_log", "file_inventory", "csv_headers"]
     filename: str = Field(default="upload", min_length=1, max_length=255)
     content: Any
@@ -354,7 +356,181 @@ def _resolve_kind(kind: str, content: Any) -> str:
     return kind
 
 
+def _parse_folder_bundle(request: ImportInput):
+    """Parse every supplied folder file and combine its assets and edges."""
+    content = request.content
+    files = content.get("files") if isinstance(content, dict) else None
+    if not isinstance(files, list) or not files or len(files) > 500:
+        raise HTTPException(422, detail={"message": "Folder batch must contain between 1 and 500 files."})
+
+    assets: list[dict[str, Any]] = []
+    relationships: list[dict[str, Any]] = []
+    asset_by_identity: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    file_summaries: list[dict[str, str]] = []
+    dbt_run_artifacts: list[dict[str, Any]] = []
+    warnings: list[dict[str, str]] = []
+    seen_qnames: set[str] = set()
+    seen_paths: set[str] = set()
+
+    for index, entry in enumerate(sorted(files, key=lambda item: str(item.get("path", "")) if isinstance(item, dict) else "")):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("content"), str):
+            raise HTTPException(422, detail={"message": f"Folder file {index + 1} must include a relative path and text content."})
+        path = entry["path"].replace("\\", "/")
+        text_content = entry["content"].lstrip("\ufeff")
+        binary_file = entry.get("binary") is True
+        declared_size = entry.get("size_bytes", len(text_content.encode("utf-8")))
+        declared_hash = entry.get("sha256")
+        if (not path or len(path) > 500 or path.startswith("/") or re.match(r"^[A-Za-z]:", path)
+                or ".." in path.split("/") or not isinstance(declared_size, int) or isinstance(declared_size, bool) or declared_size < 0
+                or declared_size > 512 * 1024 or (not binary_file and len(text_content.encode("utf-8")) > 512 * 1024)
+                or (declared_hash is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", str(declared_hash)))):
+            raise HTTPException(413, detail={"message": f"Folder file {path or index + 1} has an invalid path or exceeds the 512 KiB per-file limit."})
+        if path in seen_paths:
+            raise HTTPException(422, detail={"message": f"Folder batch contains the same path more than once: {path}."})
+        seen_paths.add(path)
+
+        extension = path.rsplit("/", 1)[-1].rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
+        file_kind = "metadata_graph"
+        parsed_content: Any = text_content
+        parsed_json: Any = None
+        if binary_file:
+            file_kind = "file_artifact"
+        elif extension == "sql":
+            file_kind = "sql_file"
+        elif extension == "csv":
+            file_kind = "csv_headers"
+        elif extension == "json":
+            try:
+                parsed_json = json.loads(text_content)
+            except (TypeError, ValueError):
+                parsed_json = None
+            if isinstance(parsed_json, dict) and isinstance(parsed_json.get("nodes"), dict) and isinstance(parsed_json.get("sources"), dict):
+                file_kind = "dbt_manifest"
+            elif isinstance(parsed_json, dict) and isinstance(parsed_json.get("results"), list) and isinstance(parsed_json.get("metadata"), dict):
+                file_kind = "dbt_run_results"
+            elif isinstance(parsed_json, dict) and isinstance(parsed_json.get("assets"), list):
+                file_kind = "metadata_graph"
+            else:
+                file_kind = "file_artifact"
+                parsed_content = text_content
+        else:
+            file_kind = "file_artifact"
+
+        artifact_adapter = None
+        if file_kind == "dbt_run_results":
+            run_result = parse_static_file(file_kind, parsed_content, filename=path)
+            if not run_result.ok or not run_result.payload:
+                details = [diagnostic.as_dict() for diagnostic in run_result.diagnostics]
+                raise HTTPException(422, detail={"message": f"Folder import stopped because {path} could not be parsed.", "diagnostics": details})
+            dbt_run_artifacts.append(run_result.payload)
+            warnings.extend(warning.as_dict() for warning in run_result.warnings)
+            artifact_adapter = run_result.payload["provenance"].get("adapter")
+            file_kind = "file_artifact"
+
+        if file_kind == "file_artifact":
+            digest = str(declared_hash or hashlib.sha256(text_content.encode("utf-8")).hexdigest()).lower()
+            parent = path.rsplit("/", 1)[0] if "/" in path else "root"
+            filename = path.rsplit("/", 1)[-1]
+            parsed = parse_metadata_graph({
+                "contract_version": "kairos.ingest.v1",
+                "source": {"kind": "upload", "ref": f"folder:{request.filename}"},
+                "assets": [{
+                    "id": f"folder-file:{digest}",
+                    "qualified_name": f"folder:///{path}",
+                    "namespace": "local-folder",
+                    "name": filename,
+                    "type": "file",
+                    "kind": "source",
+                    "metadata": {"path": path, "format": extension or "unknown", "size_bytes": declared_size, "sha256": digest, "binary": binary_file, "schema": f"folder/{parent}"},
+                }],
+                "relationships": [], "runs": [], "evidence": [],
+            }, filename=filename)
+        else:
+            parsed = parse_static_file(file_kind, parsed_content, filename=path)
+        if not parsed.ok or not parsed.payload:
+            details = [diagnostic.as_dict() for diagnostic in parsed.diagnostics]
+            raise HTTPException(422, detail={"message": f"Folder import stopped because {path} could not be parsed.", "diagnostics": details})
+
+        source_assets = parsed.payload["assets"]
+        source_ids: dict[str, str] = {}
+        for asset in source_assets:
+            database, schema, asset_type = canonical_import_identity(asset)
+            identity_kind = asset_type.upper()
+            if identity_kind in {"SOURCE", "TABLE", "VIEW", "MODEL", "SEED", "SNAPSHOT", "MATERIALIZED_VIEW"}:
+                identity_kind = "DATASET"
+            identity = (database.casefold(), schema.casefold(), str(asset.get("name", "")).casefold(), identity_kind)
+            existing = asset_by_identity.get(identity)
+            if existing is None:
+                existing = dict(asset)
+                existing["id"] = f"folder-asset:{len(assets)}"
+                qname = str(existing.get("qualified_name") or existing.get("name"))
+                base_qname, suffix = qname, 2
+                while qname in seen_qnames:
+                    qname = f"{base_qname}#{suffix}"
+                    suffix += 1
+                existing["qualified_name"] = qname
+                seen_qnames.add(qname)
+                asset_by_identity[identity] = existing
+                assets.append(existing)
+            else:
+                old_meta = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
+                new_meta = asset.get("metadata") if isinstance(asset.get("metadata"), dict) else {}
+                merged = {**old_meta, **new_meta}
+                if isinstance(old_meta.get("tags"), list) or isinstance(new_meta.get("tags"), list):
+                    old_tags = old_meta.get("tags") if isinstance(old_meta.get("tags"), list) else []
+                    new_tags = new_meta.get("tags") if isinstance(new_meta.get("tags"), list) else []
+                    merged["tags"] = sorted({tag for tag in old_tags + new_tags if isinstance(tag, str)})
+                old_columns = old_meta.get("columns", [])
+                new_columns = new_meta.get("columns", [])
+                if isinstance(old_columns, list) or isinstance(new_columns, list):
+                    by_name = {c.get("name", "").casefold(): c for c in old_columns if isinstance(c, dict) and c.get("name")}
+                    by_name.update({c.get("name", "").casefold(): c for c in new_columns if isinstance(c, dict) and c.get("name")})
+                    merged["columns"] = list(by_name.values())
+                existing["metadata"] = merged
+                if not existing.get("description") and asset.get("description"):
+                    existing["description"] = asset["description"]
+            source_ids[str(asset["id"])] = existing["id"]
+        for relationship in parsed.payload["relationships"]:
+            relationships.append({
+                **relationship,
+                "source_id": source_ids[relationship["source_id"]],
+                "target_id": source_ids[relationship["target_id"]],
+            })
+        file_summaries.append({
+            "path": path,
+            "adapter": artifact_adapter or parsed.payload["provenance"].get("adapter", "file_artifact"),
+            "sha256": str(declared_hash or hashlib.sha256(text_content.encode("utf-8")).hexdigest()).lower(),
+        })
+        warnings.extend(warning.as_dict() for warning in parsed.warnings)
+
+    deduped_relationships: list[dict[str, Any]] = []
+    edge_keys: set[tuple[str, str, str, str, str]] = set()
+    for edge in relationships:
+        key = (edge["source_id"], edge["target_id"], edge.get("edge_type", ""), edge.get("source_column", ""), edge.get("target_column", ""))
+        if key not in edge_keys:
+            edge_keys.add(key)
+            deduped_relationships.append(edge)
+    combined = parse_metadata_graph({
+        "contract_version": "kairos.ingest.v1",
+        "source": {"kind": "upload", "ref": f"folder:{request.filename}"},
+        "assets": assets,
+        "relationships": deduped_relationships,
+        "runs": [], "evidence": [],
+    }, filename=f"{request.filename}-folder-bundle.json")
+    if not combined.ok or not combined.payload:
+        raise HTTPException(422, detail={"message": "Folder files could not be combined into one catalog import.", "diagnostics": [d.as_dict() for d in combined.diagnostics]})
+    combined.payload["provenance"]["adapter"] = "kairos.folder_bundle"
+    combined.payload["provenance"]["folder_files"] = file_summaries
+    combined.payload["dbt_run_results"] = dbt_run_artifacts
+    combined.payload["provenance"]["content_sha256"] = hashlib.sha256(
+        json.dumps(file_summaries, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return combined.payload, warnings + [warning.as_dict() for warning in combined.warnings]
+
+
 def _parse(request: ImportInput):
+    if request.kind == "folder_bundle":
+        return _parse_folder_bundle(request)
     result = parse_static_file(
         _resolve_kind(request.kind, request.content), request.content, filename=request.filename,
         source_revision=request.source_revision,
@@ -365,6 +541,19 @@ def _parse(request: ImportInput):
             detail={"message": "Import validation failed", "diagnostics": [d.as_dict() for d in result.diagnostics]},
         )
     assert result.payload is not None
+    if _resolve_kind(request.kind, request.content) == "dbt_run_results":
+        artifact = result.payload
+        payload = {
+            "contract_version": "kairos.ingest.v1",
+            "source": {"kind": "dbt", "ref": artifact.get("invocation_id") or request.filename},
+            "assets": [],
+            "relationships": [],
+            "runs": [],
+            "evidence": [],
+            "provenance": artifact["provenance"],
+            "dbt_run_results": [artifact],
+        }
+        return payload, [warning.as_dict() for warning in result.warnings]
     return result.payload, [warning.as_dict() for warning in result.warnings]
 
 
@@ -389,7 +578,7 @@ def _declared_valid_from(payload: dict[str, Any]) -> datetime | None:
 
 
 def _summary(payload: dict[str, Any], warnings: list[dict[str, str]]) -> dict[str, Any]:
-    return {
+    summary = {
         "contract_version": payload["contract_version"],
         "assets": len(payload["assets"]),
         "relationships": len(payload["relationships"]),
@@ -397,6 +586,79 @@ def _summary(payload: dict[str, Any], warnings: list[dict[str, str]]) -> dict[st
         "warnings": warnings,
         "provenance": payload["provenance"],
     }
+    run_artifacts = payload.get("dbt_run_results", [])
+    if isinstance(run_artifacts, list) and run_artifacts:
+        summary["dbt_runs"] = len(run_artifacts)
+        summary["dbt_results"] = sum(
+            int(item.get("counts", {}).get("total", 0))
+            for item in run_artifacts if isinstance(item, dict)
+        )
+    return summary
+
+
+def _persist_dbt_run_artifacts(cur, artifacts: list[dict[str, Any]]) -> int:
+    """Store generated dbt run outcomes in Kairos Pipeline Runs.
+
+    run_results proves whether dbt nodes ran and their outcomes. It does not
+    carry enough information to claim input/output lineage, so this helper
+    writes only job/run rows; OpenLineage COMPLETE events provide observed
+    dataset boundaries separately.
+    """
+    persisted = 0
+    for artifact in artifacts:
+        invocation_id = artifact.get("invocation_id")
+        if not isinstance(invocation_id, str) or not invocation_id.strip():
+            continue
+        invocation_id = invocation_id.strip()
+        project_name = artifact.get("project_name")
+        project_name = project_name.strip() if isinstance(project_name, str) and project_name.strip() else "dbt-project"
+        results = artifact.get("results") if isinstance(artifact.get("results"), list) else []
+        counts = artifact.get("counts") if isinstance(artifact.get("counts"), dict) else {}
+        failed = int(counts.get("error", 0) or 0) > 0 or any(
+            str(item.get("status", "")).lower() in {"error", "fail", "runtime error"}
+            for item in results if isinstance(item, dict)
+        )
+        def timestamp(value: Any) -> datetime | None:
+            if not isinstance(value, str) or not value.strip():
+                return None
+            try:
+                parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+        starts = [timestamp(item.get("started_at")) for item in results if isinstance(item, dict)]
+        finishes = [timestamp(item.get("completed_at")) for item in results if isinstance(item, dict)]
+        started_at = min((value for value in starts if value is not None), default=None)
+        completed_at = max(
+            (value for value in finishes if value is not None),
+            default=timestamp(artifact.get("generated_at")),
+        )
+        cur.execute(
+            """
+            INSERT INTO job (namespace, name)
+            VALUES (%s, %s)
+            ON CONFLICT (workspace_id, namespace, name)
+            DO UPDATE SET name = EXCLUDED.name
+            RETURNING id::text AS id
+            """,
+            ("dbt", f"{project_name}.build"),
+        )
+        job_id = cur.fetchone()["id"]
+        cur.execute(
+            """
+            INSERT INTO execution_run (run_id, job_id, status, started_at, completed_at)
+            VALUES (%s, %s::uuid, %s, %s::timestamptz, %s::timestamptz)
+            ON CONFLICT (workspace_id, run_id) DO UPDATE SET
+                job_id = EXCLUDED.job_id,
+                status = EXCLUDED.status,
+                started_at = COALESCE(execution_run.started_at, EXCLUDED.started_at),
+                completed_at = COALESCE(EXCLUDED.completed_at, execution_run.completed_at)
+            """,
+            (invocation_id, job_id, "failed" if failed else "completed", started_at, completed_at),
+        )
+        persisted += 1
+    return persisted
 
 
 @router.post("/preview")
@@ -445,14 +707,21 @@ def _insert_asset(cur, asset: dict[str, Any], source_kind: str, source_ref: str)
     namespace = str(asset.get("namespace") or "general")
     name = str(asset.get("name") or asset["qualified_name"].rsplit("/", 1)[-1])
     database_name, schema_name, asset_type = canonical_import_identity(asset)
+    metadata = asset.get("metadata", {})
+    if not isinstance(metadata, dict):
+        metadata = {}
     cur.execute(
         """
-        SELECT public.kairos_upsert_dataset(%s, %s, %s, %s, %s, %s)::text AS id
+        SELECT public.kairos_upsert_dataset(%s, %s, %s, %s, %s, %s, %s, %s)::text AS id
         """,
-        (source_kind, namespace, database_name, schema_name, name, asset_type),
+        (
+            source_kind, namespace, database_name, schema_name, name, asset_type,
+            asset.get("description") or metadata.get("description"),
+            metadata.get("tags") or [],
+        ),
     )
     dataset_id = cur.fetchone()["id"]
-    columns = asset.get("metadata", {}).get("columns", [])
+    columns = metadata.get("columns", [])
     for column in columns if isinstance(columns, list) else []:
         if not isinstance(column, dict) or not isinstance(column.get("name"), str):
             continue
@@ -535,6 +804,11 @@ def _commit_import(
             cur.execute(
                 "INSERT INTO raw_event (event_id, payload, payload_hash, source_system) VALUES (%s, %s, %s, %s)",
                 (raw_event_id, Json(payload), content_hash, source_kind),
+            )
+
+            dbt_run_artifacts = payload.get("dbt_run_results", [])
+            persisted_dbt_runs = _persist_dbt_run_artifacts(
+                cur, dbt_run_artifacts if isinstance(dbt_run_artifacts, list) else []
             )
 
             dataset_ids: dict[str, str] = {}
@@ -666,6 +940,7 @@ def _commit_import(
 
             summary["persisted_assets"] = len(dataset_ids)
             summary["persisted_relationships"] = len(payload["relationships"])
+            summary["persisted_dbt_runs"] = persisted_dbt_runs
             cur.execute("UPDATE import_run SET result_summary = %s WHERE id = %s::uuid", (Json(summary), import_id))
 
     return {
