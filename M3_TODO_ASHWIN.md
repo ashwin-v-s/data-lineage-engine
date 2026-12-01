@@ -3,8 +3,10 @@
 ## ✅ DONE (Just Now)
 - Enhanced `scripts/backfill_embeddings.py`
 - Added `OPENAI_API_KEY` to `.env.example`
+- **P0.2: Auto re-embedding service** ✅ PUSHED (commit b894644)
+- **P0.3: Search UI with mode selector** ✅ PUSHED (commit 34cd8ed)
 
-## 🔥 P0 - DO NOW
+## 🔥 P0 - DO NOW (CODE COMPLETE - JUST RUN IT!)
 
 ### 1. Make Semantic Search Live (30 mins)
 ```bash
@@ -20,17 +22,28 @@ python scripts/backfill_embeddings.py
 curl "http://localhost:8000/api/v1/search/hybrid?q=test&mode=semantic"
 ```
 
-### 2. Keep Vectors Current (2 hrs)
-Create `backend/app/services/embedding_service.py`
-- Re-embed on metadata edit
-- If embedding fails, keep old vector + log error
+### 2. ✅ Keep Vectors Current (DONE - PUSHED)
+**Code added:**
+- `backend/app/services/embedding_service.py` - Auto re-embed service
+- `backend/migrations/0021_m3_embedding_diagnostics.sql` - Tracking table
+- Hooked into `metadata.py` description updates
+
+**What it does:**
+- Re-embeds on metadata edit
+- If embedding fails, keeps old vector + logs diagnostic
 - Never silent staleness
 
-### 3. Search UI (1 hr)  
-Add to `frontend/` files:
-- Keyword/semantic/hybrid selector
-- "Why matched" label (keyword vs vector)
-- Honest fallback message
+### 3. ✅ Search UI (DONE - PUSHED)
+**Code added:**
+- `frontend/src/components/SearchBar.jsx` - Search component
+- `frontend/src/components/SearchBar.css` - Styling
+- `frontend/src/views/search.jsx` - Search page
+
+**Features:**
+- Keyword/semantic/hybrid selector dropdown
+- "Why matched" label (keyword hit vs semantic similarity %)
+- Honest fallback message when semantic unavailable
+- Auto-detects if embeddings are ready
 
 ## 📝 P1/P2 - Later
 
