@@ -22,6 +22,7 @@ from backend.app.schemas.metadata import (
     MetadataUpdateResponse,
 )
 from backend.app.services.asset_versions import ensure_baseline_version, record_asset_version
+from backend.app.services.embedding_service import auto_reembed_dataset
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/metadata", tags=["metadata"], dependencies=[Depends(require_user)])
@@ -116,6 +117,9 @@ def update_description(
             (asset_id, old_value, description, current_user)
         )
         record_asset_version(cur, asset_id, current_user, "Description updated")
+        
+        # Auto re-embed for semantic search freshness
+        auto_reembed_dataset(cur, asset_id)
         
         conn.commit()
         
