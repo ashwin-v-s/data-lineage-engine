@@ -36,9 +36,11 @@ def _require_github_connection_table(cur) -> None:
     ``get_conn``. Raising RuntimeError here lets the route's exception handler
     turn it into a 503 without coupling this service layer to FastAPI.
     """
-    cur.execute("SELECT to_regclass('public.github_connection')")
+    cur.execute("SELECT to_regclass('public.github_connection') AS table_name")
     row = cur.fetchone()
-    if row is None or row[0] is None:
+    # Callers use both RealDictCursor (mapping rows) and plain cursors (tuples).
+    present = False if row is None else (row["table_name"] if isinstance(row, dict) else row[0]) is not None
+    if not present:
         raise RuntimeError(_UNPROVISIONED_DETAIL)
 
 # Columns safe to return to callers; token_ciphertext is deliberately absent.
