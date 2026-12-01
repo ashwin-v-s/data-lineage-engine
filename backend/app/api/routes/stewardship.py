@@ -39,7 +39,7 @@ _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
 
 
 def _table_missing(cur, table: str) -> bool:
-    cur.execute("SELECT to_regclass(%s)", (f"public.{table}",))
+    cur.execute("SELECT to_regclass(%s) AS relation", (f"public.{table}",))
     row = cur.fetchone()
     if row is None:
         return True
