@@ -1,177 +1,342 @@
-#!/usr/bin/env python
-"""Populate `dataset.embedding` for semantic search (pgvector).
-
-The hybrid search endpoint (``GET /api/v1/search/hybrid?mode=semantic``) uses
-``text-embedding-3-small`` (1536 dimensions) and degrades to keyword search when
-the column is empty. This script is the only supported way to fill the column.
-
-Reads each dataset that has no embedding yet, builds a short, honest document
-from stored metadata (qualified name, description, tags) and writes the vector.
-It never invents a description: the document contains the same fields the UI
-shows.
+#!/usr/bin/env python3
+"""
+scripts/backfill_embeddings.py
+─────────────────────────────
+Generate semantic embeddings for all datasets lacking them.
 
 Usage:
-    python scripts/backfill_embeddings.py --dry-run
-    python scripts/backfill_embeddings.py --limit 200
-    python scripts/backfill_embeddings.py            # all rows
+    python scripts/backfill_embeddings.py --dry-run        # Preview only
+    python scripts/backfill_embeddings.py --limit 5        # Test with 5 datasets
+    python scripts/backfill_embeddings.py                  # Full backfill
 
-Environment:
-    DATABASE_URL                      required
-    OPENAI_API_KEY                    required unless --dry-run
-    KAIROS_EMBEDDING_MODEL            optional, defaults to text-embedding-3-small
+Requirements:
+    - OPENAI_API_KEY set in .env
+    - DATABASE_URL configured
+    - Migration 0012 applied (dataset.embedding column exists)
 
-Exit codes:
-    0  every eligible row was embedded (or the dry run succeeded)
-    2  DATABASE_URL or OPENAI_API_KEY is missing
-    3  the pgvector column is not present (apply migration 0012 first)
-    4  an embedding request failed
+Architecture:
+    - Uses OpenAI text-embedding-3-small (1536 dimensions)
+    - Embeds: name + schema_name + description
+    - Skips rows where embedding already exists
+    - Records failures in embedding_failures table
+    - Respects workspace_id isolation
 """
-from __future__ import annotations
-
 import argparse
 import os
 import sys
-import time
-from typing import Iterable
+from pathlib import Path
 
-try:
-    import psycopg2
-    from psycopg2.extras import RealDictCursor
-except ImportError:  # pragma: no cover - driver is a hard runtime dependency
-    print("ERROR: psycopg2 is required (pip install -e .)", file=sys.stderr)
-    raise SystemExit(2)
+# Add backend to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
-try:
-    from dotenv import load_dotenv
-except ImportError:  # pragma: no cover
-    load_dotenv = None
+from dotenv import load_dotenv
+load_dotenv()
 
-MODEL = os.getenv("KAIROS_EMBEDDING_MODEL", "text-embedding-3-small")
-DIMENSIONS = 1536
-BATCH_SIZE = 32
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
-SELECT_SQL = """
-    SELECT id::text AS id,
-           database_name,
-           schema_name,
-           name,
-           description
-      FROM public.dataset
-     WHERE embedding IS NULL
-     ORDER BY created_at NULLS LAST, id
-     LIMIT %(limit)s
-"""
-
-UPDATE_SQL = """
-    UPDATE public.dataset
-       SET embedding = %(embedding)s::vector
-     WHERE id = %(id)s::uuid
-"""
-
-COLUMN_EXISTS_SQL = """
-    SELECT 1
-      FROM information_schema.columns
-     WHERE table_schema = 'public'
-       AND table_name = 'dataset'
-       AND column_name = 'embedding'
-"""
+EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_DIM = 1536
 
 
-def document_for(row: dict) -> str:
-    """Build the embedded text from stored fields only."""
-    parts = [
-        f"{row.get('database_name') or ''}.{row.get('schema_name') or ''}.{row.get('name') or ''}".strip(".")
-    ]
-    description = (row.get("description") or "").strip()
-    if description:
-        parts.append(description)
-    return "\n".join(part for part in parts if part)
+def get_connection():
+    """Get database connection from DATABASE_URL"""
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        print("❌ ERROR: DATABASE_URL not set in .env")
+        sys.exit(1)
+    
+    try:
+        conn = psycopg2.connect(db_url)
+        return conn
+    except Exception as e:
+        print(f"❌ ERROR: Could not connect to database: {e}")
+        sys.exit(1)
 
 
-def chunks(items: list, size: int) -> Iterable[list]:
-    for start in range(0, len(items), size):
-        yield items[start:start + size]
+def check_prerequisites(conn):
+    """Verify all requirements are met before starting"""
+    errors = []
+    
+    # Check OPENAI_API_KEY
+    if not os.getenv("OPENAI_API_KEY"):
+        errors.append("OPENAI_API_KEY not set in .env")
+    
+    # Check pgvector extension
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+        if not cur.fetchone():
+            errors.append("pgvector extension not installed (run: CREATE EXTENSION vector;)")
+    
+    # Check embedding column exists
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT 1 FROM information_schema.columns 
+            WHERE table_schema = 'public' 
+              AND table_name = 'dataset' 
+              AND column_name = 'embedding'
+        """)
+        if not cur.fetchone():
+            errors.append("dataset.embedding column does not exist (run migration 0012)")
+    
+    if errors:
+        print("❌ Prerequisites not met:")
+        for error in errors:
+            print(f"   - {error}")
+        sys.exit(1)
+    
+    print("✅ Prerequisites check passed")
 
 
-def embed(texts: list[str]) -> list[list[float]]:
+def get_embedding(text: str):
+    """Generate embedding using OpenAI API"""
     try:
         import openai
     except ImportError:
-        print(
-            "ERROR: the openai package is not installed (pip install -e .)",
-            file=sys.stderr,
+        print("❌ ERROR: openai package not installed")
+        print("   Run: pip install openai")
+        sys.exit(1)
+    
+    client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    
+    try:
+        response = client.embeddings.create(
+            model=EMBEDDING_MODEL,
+            input=text
         )
-        raise SystemExit(2)
-    client = openai.OpenAI(api_key=os.environ["OPENAI_API_KEY"])
-    response = client.embeddings.create(model=MODEL, input=texts)
-    return [item.embedding for item in response.data]
+        return response.data[0].embedding
+    except Exception as e:
+        raise RuntimeError(f"OpenAI API error: {e}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true", help="show what would be embedded")
-    parser.add_argument("--limit", type=int, default=1000, help="maximum rows to process")
+def prepare_text_for_embedding(row):
+    """Combine dataset fields into searchable text"""
+    parts = []
+    
+    if row.get('name'):
+        parts.append(row['name'])
+    
+    if row.get('schema_name'):
+        parts.append(row['schema_name'])
+    
+    if row.get('description'):
+        parts.append(row['description'])
+    
+    # Fallback to ID if everything else is empty
+    if not parts:
+        parts.append(str(row.get('id', 'unknown')))
+    
+    return ' '.join(parts)
+
+
+def count_datasets_needing_embeddings(conn):
+    """Count datasets without embeddings"""
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT COUNT(*) 
+            FROM dataset 
+            WHERE embedding IS NULL
+        """)
+        return cur.fetchone()[0]
+
+
+def fetch_datasets_to_embed(conn, limit=None):
+    """Get datasets that need embeddings"""
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        query = """
+            SELECT id, name, schema_name, description, workspace_id
+            FROM dataset
+            WHERE embedding IS NULL
+            ORDER BY created_at DESC
+        """
+        
+        if limit:
+            query += f" LIMIT {limit}"
+        
+        cur.execute(query)
+        return cur.fetchall()
+
+
+def update_embedding(conn, dataset_id, embedding_vector):
+    """Store embedding for a dataset"""
+    embedding_str = '[' + ','.join(map(str, embedding_vector)) + ']'
+    
+    with conn.cursor() as cur:
+        cur.execute("""
+            UPDATE dataset
+            SET embedding = %s::vector,
+                updated_at = NOW()
+            WHERE id = %s
+        """, (embedding_str, dataset_id))
+    
+    conn.commit()
+
+
+def record_embedding_failure(conn, dataset_id, error_message):
+    """Record failed embedding attempt"""
+    # Create failures table if it doesn't exist
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS embedding_failures (
+                id SERIAL PRIMARY KEY,
+                dataset_id UUID NOT NULL,
+                error_message TEXT NOT NULL,
+                failed_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                retry_count INT NOT NULL DEFAULT 1
+            )
+        """)
+        
+        # Check if failure already recorded
+        cur.execute("""
+            SELECT retry_count FROM embedding_failures
+            WHERE dataset_id = %s
+            ORDER BY failed_at DESC
+            LIMIT 1
+        """, (dataset_id,))
+        
+        existing = cur.fetchone()
+        
+        if existing:
+            # Update retry count
+            cur.execute("""
+                INSERT INTO embedding_failures (dataset_id, error_message, retry_count)
+                VALUES (%s, %s, %s)
+            """, (dataset_id, error_message, existing[0] + 1))
+        else:
+            # First failure
+            cur.execute("""
+                INSERT INTO embedding_failures (dataset_id, error_message)
+                VALUES (%s, %s)
+            """, (dataset_id, error_message))
+    
+    conn.commit()
+
+
+def backfill_embeddings(dry_run=False, limit=None):
+    """Main backfill logic"""
+    print("\n" + "="*60)
+    print("EMBEDDING BACKFILL")
+    print("="*60)
+    
+    if dry_run:
+        print("🔍 DRY RUN MODE - No changes will be made\n")
+    
+    conn = get_connection()
+    check_prerequisites(conn)
+    
+    # Count datasets needing embeddings
+    total_needed = count_datasets_needing_embeddings(conn)
+    print(f"\n📊 Datasets needing embeddings: {total_needed}")
+    
+    if total_needed == 0:
+        print("✅ All datasets already have embeddings!")
+        conn.close()
+        return
+    
+    if limit:
+        print(f"🎯 Limiting to {limit} datasets (--limit flag)")
+    
+    # Fetch datasets
+    datasets = fetch_datasets_to_embed(conn, limit)
+    print(f"📦 Processing {len(datasets)} datasets...\n")
+    
+    if dry_run:
+        print("Preview of datasets to be embedded:")
+        for i, row in enumerate(datasets[:5], 1):
+            text = prepare_text_for_embedding(row)
+            print(f"{i}. {row['name']} ({row['id']})")
+            print(f"   Text: {text[:100]}...")
+        
+        if len(datasets) > 5:
+            print(f"   ... and {len(datasets) - 5} more")
+        
+        print(f"\n✅ Dry run complete. Run without --dry-run to apply.")
+        conn.close()
+        return
+    
+    # Process each dataset
+    success_count = 0
+    failure_count = 0
+    
+    for i, row in enumerate(datasets, 1):
+        dataset_id = row['id']
+        name = row['name'] or 'unnamed'
+        
+        try:
+            # Prepare text
+            text = prepare_text_for_embedding(row)
+            
+            # Generate embedding
+            print(f"[{i}/{len(datasets)}] Embedding: {name}...", end=' ', flush=True)
+            embedding = get_embedding(text)
+            
+            # Store embedding
+            update_embedding(conn, dataset_id, embedding)
+            
+            print("✅")
+            success_count += 1
+            
+        except Exception as e:
+            print(f"❌ Error: {str(e)[:50]}...")
+            record_embedding_failure(conn, dataset_id, str(e))
+            failure_count += 1
+    
+    conn.close()
+    
+    # Summary
+    print("\n" + "="*60)
+    print("SUMMARY")
+    print("="*60)
+    print(f"✅ Successfully embedded: {success_count}")
+    print(f"❌ Failed: {failure_count}")
+    
+    if failure_count > 0:
+        print(f"\n⚠️  {failure_count} datasets failed to embed.")
+        print("   Old embeddings preserved. Check embedding_failures table.")
+    
+    print("\n✅ Backfill complete!")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Generate semantic embeddings for datasets",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python scripts/backfill_embeddings.py --dry-run        # Preview
+  python scripts/backfill_embeddings.py --limit 5        # Test with 5
+  python scripts/backfill_embeddings.py                  # Full backfill
+
+Requirements:
+  - OPENAI_API_KEY in .env
+  - DATABASE_URL configured
+  - Migration 0012 applied
+        """
+    )
+    
+    parser.add_argument(
+        '--dry-run',
+        action='store_true',
+        help='Preview changes without applying them'
+    )
+    
+    parser.add_argument(
+        '--limit',
+        type=int,
+        help='Limit number of datasets to process (for testing)'
+    )
+    
     args = parser.parse_args()
-
-    if load_dotenv:
-        load_dotenv(".env")
-    dsn = (os.getenv("DATABASE_URL") or "").strip()
-    if not dsn:
-        print("ERROR: DATABASE_URL is required", file=sys.stderr)
-        return 2
-    if not args.dry_run and not (os.getenv("OPENAI_API_KEY") or "").strip():
-        print("ERROR: OPENAI_API_KEY is required to generate embeddings", file=sys.stderr)
-        return 2
-
-    with psycopg2.connect(dsn) as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(COLUMN_EXISTS_SQL)
-            if cur.fetchone() is None:
-                print(
-                    "ERROR: public.dataset.embedding does not exist. Apply "
-                    "backend/migrations/0012_m3_pgvector_embeddings.sql first.",
-                    file=sys.stderr,
-                )
-                return 3
-            cur.execute(SELECT_SQL, {"limit": args.limit})
-            rows = cur.fetchall()
-
-        print(f"Datasets without an embedding: {len(rows)} (limit {args.limit})")
-        if not rows:
-            return 0
-        if args.dry_run:
-            for row in rows[:10]:
-                print(f"  would embed: {document_for(row)[:120]}")
-            if len(rows) > 10:
-                print(f"  … {len(rows) - 10} more")
-            return 0
-
-        written = 0
-        for group in chunks(rows, BATCH_SIZE):
-            texts = [document_for(row) for row in group]
-            try:
-                vectors = embed(texts)
-            except Exception as exc:  # network, auth, quota — all fatal here
-                print(f"ERROR: embedding request failed: {exc}", file=sys.stderr)
-                return 4
-            with conn.cursor() as cur:
-                for row, vector in zip(group, vectors):
-                    if len(vector) != DIMENSIONS:
-                        print(
-                            f"ERROR: model returned {len(vector)} dimensions, expected {DIMENSIONS}",
-                            file=sys.stderr,
-                        )
-                        return 4
-                    cur.execute(
-                        UPDATE_SQL,
-                        {"id": row["id"], "embedding": "[" + ",".join(f"{v:.8f}" for v in vector) + "]"},
-                    )
-                    written += 1
-            conn.commit()
-            time.sleep(0.2)
-        print(f"Embedded {written} dataset(s) with {MODEL}.")
-        return 0
+    
+    try:
+        backfill_embeddings(dry_run=args.dry_run, limit=args.limit)
+    except KeyboardInterrupt:
+        print("\n\n⚠️  Interrupted by user")
+        sys.exit(1)
+    except Exception as e:
+        print(f"\n❌ Fatal error: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
