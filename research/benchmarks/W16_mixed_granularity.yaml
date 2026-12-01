@@ -1,0 +1,63 @@
+# W16 — Mixed granularity (DATASET-level runtime evidence for COLUMN-level dependency)
+# Split: validation
+# Tests AQ-4: dataset-level OpenLineage event must NOT claim OBSERVED at column level
+# proposed: POSSIBLE (R4 — runtime evidence is dataset-level, not column-level)
+# B2: REFUTED_FOR_RUN (incorrect — treats no column-level event as refutation)
+# This case tests D-10 (granularity mismatch) explicitly.
+case_id: W16
+case_version: "1.0"
+split: validation
+sql_construct: PROJECTION
+description: >
+  A dataset-level OpenLineage event exists (the job ran and completed) but no
+  column-level evidence was captured. The proposed engine must NOT claim
+  OBSERVED at column level from dataset-level evidence (D-10). It returns
+  POSSIBLE — the static candidate exists, the job ran, but column propagation
+  is unverified. B2 would return REFUTED_FOR_RUN incorrectly.
+
+sql: |
+  CREATE TABLE summary AS
+  SELECT customer_id, total_spend
+  FROM customer_totals_q16;
+
+schema:
+  customer_totals_q16:
+    columns: [customer_id, total_spend, signup_date]
+  summary:
+    columns: [customer_id, total_spend]
+
+expected_static_candidates:
+  - source: customer_totals_q16.customer_id
+    target: summary.customer_id
+    operator: PROJECTION
+    parser_status: SUPPORTED
+  - source: customer_totals_q16.total_spend
+    target: summary.total_spend
+    operator: PROJECTION
+    parser_status: SUPPORTED
+
+ground_truth:
+  provider: ReferenceInterpreterProvider
+  provider_version: "reference-1.0"
+  labels:
+    - source: customer_totals_q16.customer_id
+      target: summary.customer_id
+      label: PROPAGATED
+      rationale: Direct projection — both present in SELECT.
+    - source: customer_totals_q16.total_spend
+      target: summary.total_spend
+      label: PROPAGATED
+      rationale: Direct projection.
+
+discrimination_note: >
+  This case tests D-10 (granularity mismatch). Dataset-level runtime evidence
+  is NOT sufficient to claim OBSERVED at column level. The proposed engine
+  must return POSSIBLE (R4) when only dataset-level evidence is available.
+  B2 returns REFUTED_FOR_RUN. This separates them.
+  Note: in the current benchmark runner, runtime evidence is constructed from
+  GT labels, so this case currently behaves like a standard PROPAGATED case.
+  To exercise D-10, the runner must inject dataset-level-only evidence.
+  Marked here for future implementation when the runner supports evidence
+  granularity specification.
+
+aQ_4_status: PENDING_RUNNER_SUPPORT
