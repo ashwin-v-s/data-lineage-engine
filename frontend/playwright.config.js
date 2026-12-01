@@ -43,6 +43,11 @@ export default defineConfig({
   // Vitest files under `__tests__/**` (`*.test.js`).
   testDir: './e2e',
   testMatch: '**/*.spec.js',
+  // claims.spec.js is a honesty-gate spec that requires a running backend
+  // and authenticated session. It is excluded from the shell-smoke CI suite
+  // (which is intentionally backend-free) and runs manually against the
+  // deployed URL. See docs/DEMO_SCRIPT.md for the browser honesty gate.
+  testIgnore: ['**/claims.spec.js'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

@@ -555,3 +555,24 @@ The `postgres_query_log` adapter is implemented (`ingestion/postgres_query_log.p
 **Scope gate rule (Architecture v2 §11 D8):** The import UI **must not show the query-log import option** unless the workspace owner has explicitly granted the `postgres_query_log` scope. M4 owns the UI gate; the backend adapter is ready. Until M4 wires the scope checkbox, the kind must remain hidden from the import dropdown — a hidden checkbox is correct behavior, not a gap.
 
 **Evidence class:** Every relationship produced is `POSSIBLE` (structural analysis of past SQL text). The never-proves sentence is mandatory in any UI that renders query-log lineage.
+
+
+---
+
+## Research-D09 — Protocol runtime TBD fields (python_version, platform, git_sha)
+
+**Status:** DECIDED — 2026-11-14
+**Owner:** M5 (Pranav `pranav-samal`)
+**Affects:** `research/protocol/v1.yaml`, real experiment mode
+
+**Decision:**
+The three remaining TBD fields in `research/protocol/v1.yaml` (python_version,
+platform, git_sha) are runtime-only fields automatically populated by the runner
+at execution time (platform.python_version(), platform.platform(),
+git rev-parse --short HEAD). They are NOT required for validation and do NOT
+block real mode. The runner fills them in result_artifact() regardless of their
+YAML value. They remain marked TBD in the YAML only because YAML has no
+"computed at runtime" marker — this is by design, not an oversight.
+
+**Consequence:** `python scripts/run_benchmark_matrix.py` can run now without
+resolving these fields. The result artifacts will contain the actual values.

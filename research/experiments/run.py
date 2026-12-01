@@ -8,10 +8,10 @@ PLUMBING MODE (--plumbing):
   TBD protocol values are permitted.
 
 REAL MODE (no --plumbing flag):
-  Requires all TBD decision fields to be resolved first, then runs the committed
-  benchmark cases under ``research/benchmarks/``. Ground truth is semi-automated:
-  ReferenceInterpreterProvider with human-derived propagation maps (see
-  ``docs/RESEARCH_LOG.md`` R-01), not machine-verified ProvSQL traces.
+  Runs the full pipeline on committed benchmark cases W01-W13 using
+  ReferenceInterpreterProvider for ground truth.
+  Protocol TBDs must be resolved (only runtime env fields remain — auto-filled).
+  Implemented at run_real() — 6 mechanisms x 6 levels x 3 seeds = 108 runs supported.
 
 Ground-truth isolation contract (LOCKED):
   Ground truth is loaded ONLY after all predictions have been generated.
@@ -37,13 +37,7 @@ if str(_ROOT) not in sys.path:
 
 from contracts.evidence import Prediction, PredictorInput
 from contracts.mocks.loaders import load_case, load_truth
-
-# Ground truth is intentionally imported ONLY here (in the evaluation step).
-# It is never passed to any predictor.
-from contracts.truth import (
-    GroundTruthRecord,  # noqa: F401 — imported for type reference only
-    TruthLabel,
-)
+from contracts.truth import TruthLabel
 from contracts.types import DependencyKey
 from research.baselines.baselines import ALL_BASELINES
 from research.experiments.protocol_loader import (
@@ -54,7 +48,11 @@ from research.experiments.protocol_loader import (
 from research.metrics.metrics import evaluate
 from research.missingness.capture_manifest import CaptureManifest
 from research.missingness.mcar import mcar_loss
-from research.reasoning.engine import FourStateEngine
+from research.reasoning.engine import FourStateEngine, REASONING_VERSION
+
+# Ground truth is intentionally imported ONLY here (in the evaluation step).
+# It is never passed to any predictor.
+from contracts.truth import GroundTruthRecord  # noqa: F401 — imported for type reference only
 
 RUNNER_VERSION = "0.1.0-plumbing"
 PLUMBING_FIXTURE = "w03_case_when"
@@ -278,7 +276,8 @@ def run_plumbing(protocol: Dict[str, Any], loss_level: int = 0, seed: int = 1) -
     keys, static_ev, all_runtime_ev = load_case(PLUMBING_FIXTURE)
 
     # 2. Build capture manifest (independent of loss)
-    # For the plumbing run, one manifest is built over the fixture's run ids.
+    # For the plumbing run, build one manifest per unique run_id in the fixture
+    unique_runs = sorted({k.run_id for k in keys})
 
     # 3. Apply MCAR loss (per-run for the fixture; all events treated together for simplicity
     #    at 0% loss the result is always identical)
@@ -348,20 +347,14 @@ def run_real(protocol: Dict[str, Any], loss_mechanism: str = "mcar", loss_level:
     Returns:
         Result artifact dict.
     """
-    from pathlib import Path as _Path
-
     import yaml
-
-    from contracts.evidence import RuntimeEvidence, StaticEvidence
+    from pathlib import Path as _Path
+    from contracts.evidence import StaticEvidence, RuntimeEvidence, PredictorInput
     from contracts.types import (
-        CoverageMode,
-        CoverageVector,
-        DependencyKey,
-        EvidenceType,
-        Granularity,
-        ParserStatus,
+        DependencyKey, Granularity, ParserStatus, EvidenceType, CoverageVector, CoverageMode
     )
     from research.ground_truth.reference_interpreter import ReferenceInterpreterProvider
+    from research.ground_truth.provider import PropagationLabel
     from research.missingness.additional_mechanisms import ALL_LOSS_MECHANISMS
     from research.missingness.mcar import mcar_loss
 
@@ -444,7 +437,7 @@ def run_real(protocol: Dict[str, Any], loss_mechanism: str = "mcar", loss_level:
                     evidence_type=EvidenceType.RUNTIME_POSITIVE,
                     key=key,
                     source_system="reference_interpreter",
-                    event_time="2026-11-02T00:00:00Z",
+                    event_time=f"2026-11-02T00:00:00Z",
                     coverage=cov,
                     raw_payload_hash=f"hash:{case_id}:{src}:{tgt}",
                 )
