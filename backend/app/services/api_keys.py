@@ -2,8 +2,8 @@
 
 A key is shown to its creator exactly once.  The server keeps only a SHA-256
 hash of the secret plus a short display prefix, so a database dump cannot be
-replayed against the API.  Keys are deliberately read-only: they may call the
-catalog read surface and nothing that mutates workspace state.
+replayed against the API. Read keys use the catalog read surface; ingest keys
+may only preview and commit explicitly selected file metadata.
 """
 from __future__ import annotations
 
@@ -55,13 +55,18 @@ def is_api_key(token: str) -> bool:
     return bool(token) and token.startswith(API_KEY_PREFIX)
 
 
-def path_allowed(path: str) -> bool:
-    """True when an API key may read this path.
+def path_allowed(path: str, scopes: tuple[str, ...] | list[str] = ("read",), method: str = "GET") -> bool:
+    """True when an API key may access this path and method.
 
     Matching is on a path boundary so ``/api/v1/assets-malicious`` does not
     inherit the ``/api/v1/assets`` grant.
     """
-    return any(path == prefix or path.startswith(prefix + "/") for prefix in READ_ALLOWED_PREFIXES)
+    method = method.upper()
+    if method in ("GET", "HEAD") and "read" in scopes:
+        return any(path == prefix or path.startswith(prefix + "/") for prefix in READ_ALLOWED_PREFIXES)
+    if method == "POST" and "ingest" in scopes:
+        return path in {"/api/v1/ingest/preview", "/api/v1/ingest/commit"}
+    return False
 
 
 def key_principal(key: dict) -> dict:

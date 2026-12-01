@@ -1,6 +1,6 @@
 """Workspace API keys (migration 0016).
 
-Owners and admins mint read-only keys for machine clients.  The secret is
+Owners and admins mint scoped keys for machine clients. The secret is
 returned once at creation; afterwards only its display prefix, scopes and use
 timestamps are readable.  Authentication itself lives in ``backend.app.auth``,
 which resolves a ``kairos_sk_`` bearer token against the stored hash.
@@ -12,6 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg2 import Error as PostgresError
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from backend.app.api.routes.membership import require_role
 from backend.app.auth import require_user
@@ -31,6 +32,7 @@ def _table_missing(cur, table: str) -> bool:
 
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    scope: Literal["read", "ingest"] = "read"
 
 
 def _serialise(row) -> dict:
@@ -124,7 +126,7 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                         UPDATE workspace_api_key
                            SET token_prefix = %s,
                                secret_hash = %s,
-                               scopes = ARRAY['read']::text[],
+                               scopes = ARRAY[%s]::text[],
                                created_by = %s::uuid,
                                created_at = now(),
                                last_used_at = NULL,
@@ -132,7 +134,7 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                          WHERE id = %s::uuid
                         RETURNING id::text, name, token_prefix, scopes, created_at, last_used_at, revoked_at
                         """,
-                        (prefix, secret_hash, str(actor_id), existing[0]),
+                        (prefix, secret_hash, body.scope, str(actor_id), existing[0]),
                     )
                 else:
                     cur.execute(
@@ -141,14 +143,19 @@ def create_api_key(body: ApiKeyCreate, user: dict = Depends(require_user)):
                             (workspace_id, name, token_prefix, secret_hash, scopes, created_by)
                         VALUES (
                             current_setting('kairos.workspace_id', true)::uuid,
-                            %s, %s, %s, ARRAY['read']::text[], %s::uuid
+                            %s, %s, %s, ARRAY[%s]::text[], %s::uuid
                         )
                         RETURNING id::text, name, token_prefix, scopes, created_at, last_used_at, revoked_at
                         """,
-                        (body.name.strip(), prefix, secret_hash, str(actor_id)),
+                        (body.name.strip(), prefix, secret_hash, body.scope, str(actor_id)),
                     )
                 row = cur.fetchone()
     except PostgresError as exc:
+        if getattr(exc, "pgcode", None) == "23514" and body.scope == "ingest":
+            raise HTTPException(
+                status_code=503,
+                detail="Ingest-only keys need database migration 0022. Apply backend/migrations/0022_ingest_only_connector_keys.sql, then retry.",
+            ) from exc
         if getattr(exc, "pgcode", None) == "23505":
             raise HTTPException(status_code=409, detail="A key with that name already exists") from exc
         raise
