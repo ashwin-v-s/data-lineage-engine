@@ -153,8 +153,12 @@ ground_truth_provider: ReferenceInterpreterProvider
 # Environment (filled at run time by the runner)
 # ---------------------------------------------------------------------------
 environment:
-  python_version: TBD                    # recorded at run time
-  platform: TBD                          # recorded at run time
-  git_sha: TBD                           # recorded at run time
+  python_version: TBD                    # auto-filled at run time by runner (platform.python_version())
+  platform: TBD                          # auto-filled at run time by runner (platform.platform())
+  git_sha: TBD                           # auto-filled at run time by runner (git rev-parse --short HEAD)
+  # Decision (2026-11-14, M5 Pranav): these 3 fields are runtime-only — they are NOT
+  # required for validation and do NOT block real mode. The runner fills them automatically.
+  # They remain TBD in the YAML only because YAML has no "computed at runtime" marker.
+  # A real run is NOT blocked by these fields. See DECISION_LOG.md Research-D09.
   db_version: "PostgreSQL 17.6"          # M5-DECIDED: shared Supabase project (verified 2026-11-02)
   provider_version: "reference-1.0"      # M5-DECIDED: ReferenceInterpreterProvider v1.0

@@ -8,8 +8,10 @@ PLUMBING MODE (--plumbing):
   TBD protocol values are permitted.
 
 REAL MODE (no --plumbing flag):
-  Requires all TBD fields in the protocol to be resolved first.
-  Not yet fully wired (benchmark + real ground truth not implemented).
+  Runs the full pipeline on committed benchmark cases W01-W13 using
+  ReferenceInterpreterProvider for ground truth.
+  Protocol TBDs must be resolved (only runtime env fields remain — auto-filled).
+  Implemented at run_real() — 6 mechanisms x 6 levels x 3 seeds = 108 runs supported.
 
 Ground-truth isolation contract (LOCKED):
   Ground truth is loaded ONLY after all predictions have been generated.
