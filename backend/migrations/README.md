@@ -316,6 +316,17 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0019_trust_collabo
 After applying, verify the new tables with
 `python scripts/db/verify_rls.py --table asset_certification asset_discussion asset_engagement`.
 
+### 0022_ingest_only_connector_keys.sql
+
+**Status:** pending. Apply this migration before issuing an ingest-only desktop
+connector key. It extends the existing key-scope constraint to allow `ingest`;
+the API still limits that scope to authenticated folder-import preview and
+commit routes.
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/0022_ingest_only_connector_keys.sql
+```
+
 ---
 
 After applying 0018, existing SQL imports can be given column-level evidence without

@@ -766,6 +766,16 @@ def _commit_import(
                     status_code=503,
                     detail="Ingestion storage is not installed. The reviewed import-run migration must be applied first.",
                 )
+            actor_user_id = user.get("id") or user.get("sub")
+            if user.get("auth") == "api_key":
+                cur.execute(
+                    "SELECT created_by::text AS created_by FROM workspace_api_key WHERE id = %s::uuid AND workspace_id = current_setting('kairos.workspace_id', true)::uuid",
+                    (str(user.get("api_key_id")),),
+                )
+                key_owner = cur.fetchone()
+                if not key_owner:
+                    raise HTTPException(status_code=401, detail="The connector key is no longer active.")
+                actor_user_id = key_owner["created_by"]
             cur.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(current_setting('kairos.workspace_id', true) || ':' || %s, 0))",
                 (request.idempotency_key,),
@@ -793,7 +803,7 @@ def _commit_import(
                 RETURNING id::text
                 """,
                 (
-                    user["id"], request.idempotency_key, source_kind, source_ref,
+                    actor_user_id, request.idempotency_key, source_kind, source_ref,
                     content_hash, payload["contract_version"],
                     payload["provenance"]["adapter"], payload["provenance"]["adapter_version"],
                     "COMMITTED_WITH_WARNINGS" if warnings else "COMMITTED", Json(summary),
