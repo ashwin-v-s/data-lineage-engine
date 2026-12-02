@@ -17,6 +17,9 @@ docs/
 tests/
 scripts/
 references/
+demo-authenticated-ingestion/runtime/airflow/logs/
+demo-authenticated-ingestion/runtime/dbt_project/target/
+~$*
 
 # Dependencies and build output are produced during the deployment build.
 **/node_modules/

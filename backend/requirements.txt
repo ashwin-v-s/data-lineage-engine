@@ -6,3 +6,5 @@ pydantic[email]>=2,<3
 sqlalchemy>=2,<3
 sqlglot>=26
 cryptography>=42,<47
+# The metadata route imports the embedding service during API startup.
+openai>=1,<2
