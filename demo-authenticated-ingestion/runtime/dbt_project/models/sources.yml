@@ -35,6 +35,23 @@ sources:
         columns:
           - name: payment_id
             tests: [unique, not_null]
+      - name: sec_company_annual_revenue
+        description: Annual revenue facts from the U.S. SEC Company Facts API, sourced from company 10-K XBRL filings.
+        meta:
+          authority: U.S. Securities and Exchange Commission
+          source_url: https://www.sec.gov/edgar/sec-api-documentation
+          classification: PUBLIC_FILING
+        columns:
+          - name: cik
+            tests: [not_null]
+          - name: ticker
+            tests: [not_null]
+          - name: fiscal_year
+            tests: [not_null]
+          - name: period_end
+            tests: [not_null]
+          - name: revenue_usd
+            tests: [not_null]
       - name: demo_run_batches
         description: One synthetic, uniquely identified source batch per successful demo invocation.
         columns:
@@ -103,6 +120,46 @@ models:
         tests: [unique, not_null]
       - name: airflow_run_id
         tests: [not_null]
+  - name: stg_sec_company_revenue
+    description: Normalized annual company revenue facts reported in SEC 10-K filings.
+    meta:
+      owner: finance-analytics
+      owner_id: demo:user:finance-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
+      domain: Finance & Revenue
+      data_product: Public Company Revenue Benchmark
+      authority: U.S. Securities and Exchange Commission
+      classification: PUBLIC_FILING
+    columns:
+      - name: cik
+        tests: [not_null]
+      - name: ticker
+        tests: [not_null]
+      - name: fiscal_year
+        tests: [not_null]
+      - name: revenue_usd
+        tests: [not_null]
+  - name: fct_sec_annual_revenue
+    description: Annual SEC-reported company revenue with prior-year comparison and growth rate.
+    meta:
+      owner: finance-analytics
+      owner_id: demo:user:finance-analytics
+      steward: data-governance
+      steward_id: demo:steward:data-governance
+      domain_id: finance-revenue
+      domain: Finance & Revenue
+      data_product: Public Company Revenue Benchmark
+      authority: U.S. Securities and Exchange Commission
+      classification: PUBLIC_FILING
+    columns:
+      - name: cik
+        tests: [not_null]
+      - name: fiscal_year
+        tests: [not_null]
+      - name: revenue_usd
+        tests: [not_null]
   - name: dim_customer_segments
     description: Customer lifetime spend and business segment.
     meta:
@@ -130,3 +187,13 @@ exposures:
       email: finance-analytics@example.invalid
     depends_on:
       - ref('fct_daily_revenue')
+  - name: sec_reported_revenue_benchmark
+    type: analysis
+    label: SEC-reported Revenue Benchmark
+    maturity: high
+    description: Revenue and year-over-year comparison derived from publicly filed SEC 10-K XBRL facts.
+    owner:
+      name: finance-analytics
+      email: finance-analytics@example.invalid
+    depends_on:
+      - ref('fct_sec_annual_revenue')

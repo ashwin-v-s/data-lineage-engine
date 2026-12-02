@@ -1,19 +1,21 @@
 # Live demo: PostgreSQL → Airflow → dbt → Kairos
 
-This walkthrough shows the real local Docker pipeline and what each screen proves. It uses synthetic customer, order, and payment data in a local PostgreSQL warehouse. The Airflow metadata database is a separate PostgreSQL container. The signed OpenLineage sender and the dashboard's artifact import are two distinct paths into Kairos.
+This walkthrough shows the local Docker pipeline and what each screen proves. It combines a small synthetic order/payment transaction stream with real, public SEC-reported company revenue in a local PostgreSQL warehouse. The Airflow metadata database is a separate PostgreSQL container. Signed OpenLineage delivery and the dashboard's artifact import are two distinct paths into Kairos.
 
 ## The story to tell
 
-> “We start with an authorized connection to our demo data environment. Airflow runs the pipeline. Its first task adds one synthetic order and payment batch to PostgreSQL. dbt reads those source tables, builds staging and analytics tables, runs data tests, and writes a manifest and run-results file. Airflow then publishes signed OpenLineage events to Kairos. The dashboard also imports the generated dbt files through the authenticated preview-and-commit flow. Kairos can therefore show both what the project declares and what this particular execution actually observed.”
+> “This is a compact revenue analytics pipeline. Airflow fetches public annual revenue facts from official SEC company filings and adds a new sample order/payment batch. dbt combines those inputs into revenue models, tests them, and writes the project manifest and this run's results. Airflow publishes signed run events to Kairos, while the signed-in dashboard imports the dbt artifacts. Kairos then shows the declared assets and the lineage observed during execution.”
+
+Be precise about **authenticated**: the SEC data is authentic public filing data, but the SEC Company Facts endpoint does not require a login or API key. Kairos event delivery is the credential-authenticated part. Source: [SEC API documentation](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) and [Apple Company Facts JSON](https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json).
 
 Explain the roles in plain language:
 
 | Component | What it does in this demo | What to show |
 | --- | --- | --- |
 | Docker Compose | Starts five local containers and connects them on a private Compose network. | `docker compose ps` |
-| Warehouse PostgreSQL | Stores synthetic source records and dbt output tables. | `raw_enterprise` and `analytics` queries below |
+| Warehouse PostgreSQL | Stores the synthetic transaction batch, SEC-reported revenue facts, and dbt output tables. | `raw_enterprise` and `analytics` queries below |
 | Airflow metadata PostgreSQL | Stores Airflow DAG, task, schedule, and run state. It is not the business warehouse. | Airflow UI, or the task-state query below |
-| Airflow | Orchestrates the ordered tasks: ingest a new demo batch → run dbt → publish OpenLineage. | DAG graph and the three task instances |
+| Airflow | Orchestrates the ordered tasks: refresh SEC facts and add a demo batch → run dbt → publish OpenLineage. | DAG graph and the three task instances |
 | dbt Core | Executes SQL models and data tests; creates `manifest.json` and `run_results.json`. | dbt task log and the generated files |
 | OpenLineage | Carries job/run and dataset input/output events from execution to Kairos. | Publisher task log and Kairos Pipeline Runs / Lineage |
 | Kairos | Authenticates the signed events, stores runtime records/evidence, and accepts declared metadata from the generated dbt artifacts. | Pipeline Runs, Assets, and Visual explorer |
@@ -47,13 +49,13 @@ Explain the roles in plain language:
 1. In Kairos, open **Lineage → Pipeline runs**.
 2. Select **Run demo (dbt + Airflow)**. This is the live path; **Load sample run** only creates one synthetic event and does not run Docker, Postgres, Airflow, or dbt.
 3. Say: “Kairos is asking the local connector to start the Docker pipeline. Airflow is the orchestrator; dbt is the transformation runner.”
-4. Wait for the completion message. The local runner waits for all Airflow tasks and rejects stale dbt artifacts. The button then fetches `manifest.json` and `run_results.json`, sends them to authenticated preview, then commits them as a `folder_bundle` with an idempotency key derived from dbt's invocation ID. Airflow independently sends the HMAC-signed OpenLineage events to the configured Kairos workspace.
+4. Wait for the completion message. The first Airflow task refreshes SEC filing facts and adds one new synthetic order/payment. dbt runs seven models and their tests. The local runner waits for all Airflow tasks and rejects stale dbt artifacts. The dashboard fetches `manifest.json` and `run_results.json`, previews them through the authenticated API, then commits them as a `folder_bundle` with an idempotency key derived from dbt's invocation ID. Airflow independently sends HMAC-signed OpenLineage events to the configured Kairos workspace.
 
 The browser import and the signed event delivery have different jobs:
 
 - The **manifest** describes the project: resources, dependencies, configs, and declared metadata.
 - **run_results** says which dbt resources actually ran and their statuses.
-- **OpenLineage events** describe observed run boundaries and datasets for a particular execution.
+- **OpenLineage events** describe observed run boundaries and datasets for a particular execution, including the SEC source-to-revenue-model path.
 - A dbt manifest by itself is not proof that a run succeeded. OpenLineage table-level events do not prove column-level lineage.
 
 ### 2. Show Docker and explain where files live
@@ -76,7 +78,9 @@ Point out the data boundary:
 - `airflow-db` is a different Postgres database (`airflow`) holding Airflow's own operational state. Its volume is `airflow-db-data`.
 - Airflow and dbt run inside the Airflow containers. The project is mounted at `/opt/airflow/dbt_project`.
 - dbt generates files in the host folder `E:\EDI-Metadata_Lineage\demo-authenticated-ingestion\runtime\dbt_project\target\`. In the container this is `/opt/airflow/dbt_project/target/`.
+- The raw SEC API response is saved at `E:\EDI-Metadata_Lineage\demo-authenticated-ingestion\runtime\sec-source\apple_companyfacts.json` (container path `/opt/airflow/sec-source/apple_companyfacts.json`). It is local-only and git-ignored. Airflow also loads normalized annual rows into Postgres.
 - Those target files are generated outputs, not hand-authored fixtures. They are git-ignored and regenerated on each dbt build.
+- `ingest_new_demo_batch` requests the SEC Company Facts JSON from `data.sec.gov`, normalizes up to six annual Apple 10-K facts, and upserts them into `raw_enterprise.sec_company_annual_revenue`. Each row keeps the filing accession number, report dates, revenue concept, and SEC source URL.
 - The runner uses read-only file endpoints to let the signed-in Kairos browser import the two JSON artifacts. Binary/source contents are not uploaded by this flow.
 
 ### 3. Show Airflow
@@ -99,6 +103,8 @@ In File Explorer open:
 ```text
 E:\EDI-Metadata_Lineage\demo-authenticated-ingestion\runtime\dbt_project\target\
 ```
+
+To show the source response itself, open `E:\EDI-Metadata_Lineage\demo-authenticated-ingestion\runtime\sec-source\apple_companyfacts.json`. This is the public SEC response fetched by Airflow; the database stores the selected normalized revenue facts along with filing provenance.
 
 Show `manifest.json` and `run_results.json` by filename and modified time. For a quick, safe summary in PowerShell (no secrets or customer-level rows):
 
@@ -137,7 +143,15 @@ Show the dbt result for the latest run:
 docker compose exec -T warehouse psql -U postgres -d revenue_demo -c "select airflow_run_id, batch_id, settled_order_count, gross_revenue from analytics.fct_demo_run_revenue order by revenue_date desc limit 5;"
 ```
 
-Say: “The first Airflow task inserts one synthetic order plus its settled payment and records the Airflow run ID. dbt reads that source batch and materializes the analytics result. Each new trigger gets a new run ID and batch, so this table can show a new row for the run.”
+Show the real SEC revenue table:
+
+```powershell
+docker compose exec -T warehouse psql -U postgres -d revenue_demo -c "select ticker, fiscal_year, period_end, filing_date, round(revenue_usd / 1000000000, 2) as revenue_usd_billions, accession_number from analytics.fct_sec_annual_revenue order by fiscal_year;"
+```
+
+Say: “This table is based on Apple's reported annual revenue from SEC 10-K filings. We preserve the accession number and filing date, so each number can be traced back to its filing. The other revenue table shows the synthetic order transaction flowing through this run. One shows real public filings; the other makes the per-run pipeline behavior easy to see.”
+
+Then say: “The first Airflow task also inserts one synthetic order and settled payment and records the Airflow run ID. dbt transforms that batch and turns the official SEC filings into an annual revenue history with year-over-year change.”
 
 If using WSL Docker, the equivalent command shape is:
 
@@ -171,14 +185,15 @@ The Airflow UI is the clearest way to show its metadata DB. If you show a SQL qu
 
 The successful run used:
 
-- Airflow run: `kairos_demo_20261202T034650_543e2e`
+- Airflow run: `kairos_demo_20261202T042049_773e18`
 - Airflow task states: ingest `success`, dbt `success`, publish `success`
 - dbt Core: `1.8.2`
-- dbt result: 5 models built; 23 tests passed; 0 warnings; 0 errors; 0 skipped
+- dbt result: 7 models built; 36 tests passed; 0 warnings; 0 errors; 0 skipped
 - Warehouse: one matching batch, one order, one payment; `fct_demo_run_revenue` contained the same Airflow run and batch IDs with one settled order
-- Kairos signed event delivery: 58 sent, 58 accepted; 8 runtime evidence records and 2 observed edges created by the current ingestion rules
+- SEC source: six Apple annual revenue periods (2021–2026), stored with filing dates and accession numbers. FY2026 revenue was USD 478,834,000,000 from a 10-K filed on 3 November 2026.
+- Kairos signed event delivery: 88 sent, 88 accepted; 10 runtime evidence records created. The first SEC-enabled run created two observed edges; this repeat run added no duplicate edges, and those graph relationships remain visible.
 
-Those counts describe this run and this build. Runtime evidence is scoped to qualifying COMPLETE events; accepted START/test events are stored as run/event history but do not themselves produce dataset lineage evidence.
+Those counts describe this run and this build. Runtime evidence is scoped to qualifying COMPLETE events; accepted START/test events are stored as run/event history but do not themselves produce dataset lineage evidence. SEC facts refresh each run using a stable company-period key, so refreshes update existing periods instead of duplicating them.
 
 Verification boundary: the successful rehearsal triggered the local runner directly, then verified Airflow, dbt, warehouse rows, and signed OpenLineage delivery. The dashboard's authenticated `folder_bundle` preview-and-commit is wired to run after the same button-triggered pipeline, and its parser is covered by tests, but that browser-session commit was not exercised during this command-line rehearsal. For the live presentation, trigger it from the signed-in dashboard so the manifest and run-results are also committed to the current user workspace.
 

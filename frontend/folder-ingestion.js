@@ -3,7 +3,7 @@
 
   const MAX_FILES = 500;
   const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
-  const MAX_INGEST_FILE_BYTES = 512 * 1024;
+  const MAX_INGEST_FILE_BYTES = 768 * 1024;
   const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
   const MAX_BUNDLE_JSON_BYTES = 850_000;
   const ignoredDirectories = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__']);

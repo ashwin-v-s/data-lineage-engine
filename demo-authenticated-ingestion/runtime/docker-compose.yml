@@ -19,11 +19,13 @@ x-airflow-common: &airflow-common
     DBT_PASSWORD: ${WAREHOUSE_PASSWORD:?Set WAREHOUSE_PASSWORD in .env}
     DBT_DATABASE: revenue_demo
     DBT_SCHEMA: analytics
+    SEC_RAW_SNAPSHOT_PATH: /opt/airflow/sec-source/apple_companyfacts.json
     AIRFLOW_UID: "50000"
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./airflow/logs:/opt/airflow/logs
     - ./dbt_project:/opt/airflow/dbt_project
+    - ./sec-source:/opt/airflow/sec-source
     - ./emit_openlineage.py:/opt/airflow/emit_openlineage.py:ro
   depends_on:
     airflow-db:

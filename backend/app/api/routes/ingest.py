@@ -382,9 +382,9 @@ def _parse_folder_bundle(request: ImportInput):
         declared_hash = entry.get("sha256")
         if (not path or len(path) > 500 or path.startswith("/") or re.match(r"^[A-Za-z]:", path)
                 or ".." in path.split("/") or not isinstance(declared_size, int) or isinstance(declared_size, bool) or declared_size < 0
-                or declared_size > 512 * 1024 or (not binary_file and len(text_content.encode("utf-8")) > 512 * 1024)
+                or declared_size > 768 * 1024 or (not binary_file and len(text_content.encode("utf-8")) > 768 * 1024)
                 or (declared_hash is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", str(declared_hash)))):
-            raise HTTPException(413, detail={"message": f"Folder file {path or index + 1} has an invalid path or exceeds the 512 KiB per-file limit."})
+            raise HTTPException(413, detail={"message": f"Folder file {path or index + 1} has an invalid path or exceeds the 768 KiB per-file limit."})
         if path in seen_paths:
             raise HTTPException(422, detail={"message": f"Folder batch contains the same path more than once: {path}."})
         seen_paths.add(path)

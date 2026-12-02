@@ -12,12 +12,14 @@ from airflow import DAG
 from airflow.exceptions import AirflowException
 from airflow.operators.bash import BashOperator
 from airflow.operators.python import PythonOperator
+from sec_companyfacts import fetch_annual_revenue, upsert_annual_revenue
 
 
 def load_run_batch(**context):
-    """Add one idempotent synthetic source batch for this Airflow run."""
+    """Refresh official SEC facts and add one run-specific demo order batch."""
     import psycopg2
 
+    sec_revenue_rows = fetch_annual_revenue()
     airflow_run_id = str(context["run_id"])
     digest = hashlib.sha256(airflow_run_id.encode("utf-8")).digest()
     batch_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"kairos-demo-batch:{airflow_run_id}"))
@@ -61,6 +63,7 @@ def load_run_batch(**context):
                 cur.execute(
                     "CREATE UNIQUE INDEX IF NOT EXISTS payments_feed_ingestion_batch_id_uidx ON raw_enterprise.payments_feed (ingestion_batch_id)"
                 )
+                upsert_annual_revenue(cur, sec_revenue_rows)
                 cur.execute("CREATE SEQUENCE IF NOT EXISTS raw_enterprise.orders_feed_order_id_seq START WITH 6001")
                 cur.execute("CREATE SEQUENCE IF NOT EXISTS raw_enterprise.payments_feed_payment_id_seq START WITH 9007")
                 cur.execute(
@@ -117,7 +120,13 @@ def load_run_batch(**context):
     finally:
         conn.close()
 
-    return {"batch_id": batch_id, "airflow_run_id": airflow_run_id, "customer_id": customer_id}
+    return {
+        "batch_id": batch_id,
+        "airflow_run_id": airflow_run_id,
+        "customer_id": customer_id,
+        "sec_company": sec_revenue_rows[0]["company_name"],
+        "sec_annual_periods_refreshed": len(sec_revenue_rows),
+    }
 
 
 def publish_openlineage(**context):
