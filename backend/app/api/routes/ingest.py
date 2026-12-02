@@ -907,7 +907,7 @@ def _commit_import(
                          target_dataset_id, granularity, parser_status, diagnostics, raw_event_id)
                     VALUES (%s, 'STATIC_DEPENDENCY', %s, %s::uuid, %s::uuid,
                             'DATASET', 'SUPPORTED', %s, %s)
-                    RETURNING id::text
+                    RETURNING id::text AS id
                     """,
                     (evidence_id, source_kind, source_id, target_id,
                      Json({"classification": "DECLARED_METADATA", "edge_type": edge_type}), raw_event_id),
@@ -968,7 +968,7 @@ def _commit_import(
                          granularity, operator, parser_status, diagnostics, raw_event_id)
                     VALUES (%s, 'STATIC_DEPENDENCY', %s, %s::uuid, %s::uuid,
                             %s::uuid, %s::uuid, 'COLUMN', %s, 'SUPPORTED', %s, %s)
-                    RETURNING id::text
+                    RETURNING id::text AS id
                     """,
                     (
                         column_evidence_id, source_kind, source_id, target_id,

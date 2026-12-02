@@ -58,12 +58,19 @@ _USER = {"id": str(uuid.uuid4()), "email": "demo@kairos.test"}
 # ── Cursor/conn helpers (reused from test_ingest_sql_dbt_route pattern) ──────
 
 class _Cursor:
+    """Minimal cursor that returns pre-loaded rows then falls back to a
+    generic {"id": uuid} so domain/product/column inserts never crash the
+    mock with an IndexError or None-subscript regardless of asset metadata."""
     def __init__(self, rows=None):
         self._rows = list(rows or [])
         self.rowcount = 1
     def execute(self, sql="", params=None): pass
     def fetchone(self):
-        return self._rows.pop(0) if self._rows else None
+        if self._rows:
+            return self._rows.pop(0)
+        # Fallback: any unexpected fetchone gets a valid id row so the
+        # commit path never crashes on domain/product/column side-effects.
+        return {"id": str(uuid.uuid4()), "import_run": "import_run"}
     def __enter__(self): return self
     def __exit__(self, *_): pass
 
@@ -81,17 +88,40 @@ def _preview_conn():
     yield _Conn(_Cursor(rows=[{"import_run": "import_run"}]))
 
 def _commit_rows(num_assets: int, num_rels: int) -> list:
+    """Build the fetchone sequence matching _commit_import in ingest.py.
+
+    Call sequence (each line = one execute; checkmark = fetchone follows):
+      v  to_regclass('public.import_run')   -> {"import_run": "import_run"}
+         pg_advisory_xact_lock              -> no fetchone
+      v  SELECT import_run WHERE idempotency_key -> None (new run)
+      v  INSERT import_run                  -> {"id": run_id}
+         INSERT raw_event                   -> no fetchone
+         _persist_dbt_run_artifacts (empty) -> no fetchone
+      x num_assets:
+        v  _insert_asset                   -> {"id": dataset_id}
+      x num_rels (no domain in test assets):
+        v  INSERT lineage_edge DATASET      -> {"id": edge_id}  (non-conflict)
+        v  INSERT evidence DATASET          -> {"id": evidence_id}
+           INSERT edge_temporal_version     -> no fetchone
+         UPDATE import_run result_summary   -> no fetchone
+    """
     run_id = str(uuid.uuid4())
     rows = [
-        {"import_run": "import_run"},  # to_regclass
-        None,                           # idempotency check -> new
-        {"id": run_id},                 # INSERT import_run
+        {"import_run": "import_run"},   # to_regclass
+        # pg_advisory_xact_lock -- no fetchone
+        None,                            # SELECT idempotency -> None = new run
+        {"id": run_id},                  # INSERT import_run
+        # INSERT raw_event -- no fetchone
+        # _persist_dbt_run_artifacts (empty list) -- no fetchone
     ]
     for _ in range(num_assets):
-        rows.append({"id": str(uuid.uuid4())})   # dataset upsert
+        rows.append({"id": str(uuid.uuid4())})   # _insert_asset
+    # domain/product inserts are skipped (no domain in test assets)
     for _ in range(num_rels):
-        rows.append({"id": str(uuid.uuid4())})   # lineage_edge
-        rows.append({"id": str(uuid.uuid4())})   # evidence
+        rows.append({"id": str(uuid.uuid4())})   # INSERT lineage_edge DATASET
+        rows.append({"id": str(uuid.uuid4())})   # INSERT evidence DATASET
+        # INSERT edge_temporal_version -- no fetchone
+    # UPDATE import_run result_summary -- no fetchone
     return rows
 
 @contextmanager
