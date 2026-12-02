@@ -21,6 +21,7 @@ import threading
 import time
 import traceback
 import uuid
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -196,6 +197,7 @@ def _run_job(job: dict) -> None:
                 time.sleep(5)
 
         _set(job, step="triggering the dbt build through Airflow")
+        triggered_at = time.time()
         run_id = "kairos_demo_" + time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "_" + uuid.uuid4().hex[:6]
         _compose(
             "exec", "-T", "airflow-scheduler", "airflow",
@@ -221,12 +223,46 @@ def _run_job(job: dict) -> None:
         if state != "success":
             raise RuntimeError(f"Airflow DAG finished with state '{state or 'unknown'}'")
 
+        # A successful leaf task must not hide a failed upstream dbt task.
+        # Verify the critical task states independently before exposing artifacts.
+        task_states = _compose(
+            "exec", "-T", "airflow-db", "psql", "-U", "airflow", "-d", "airflow", "-tAc",
+            "select task_id || '=' || state from task_instance "
+            f"where dag_id = '{DAG_ID}' and run_id = '{run_id}' "
+            "and task_id in ('ingest_new_demo_batch','dbt_build','publish_openlineage_to_kairos') "
+            "order by task_id",
+            timeout=60,
+        )
+        expected = {
+            "ingest_new_demo_batch=success",
+            "dbt_build=success",
+            "publish_openlineage_to_kairos=success",
+        }
+        actual = set(task_states.splitlines())
+        if actual != expected:
+            raise RuntimeError("Airflow did not complete every pipeline task successfully: " + ", ".join(sorted(actual)))
+
         _set(job, step="collecting the OpenLineage events dbt produced")
         sys.path.insert(0, str(ROOT))
         import emit_openlineage  # noqa: E402  (local module next to this file)
 
         events = emit_openlineage.build_events(TARGET_DIR, run_id, "")
         summary = _summarize(events)
+        generated_at = summary.get("generated_at")
+        if not isinstance(generated_at, str) or not generated_at.strip():
+            raise RuntimeError("The current dbt run did not produce a generated_at timestamp in run_results.json")
+        try:
+            generated_epoch = datetime.fromisoformat(generated_at.replace("Z", "+00:00")).timestamp()
+        except ValueError as exc:
+            raise RuntimeError("dbt run_results.json contains an invalid generated_at timestamp") from exc
+        if generated_epoch < triggered_at - 30:
+            raise RuntimeError("The dbt artifacts are older than this Airflow run; refusing to import stale artifacts")
+        successful_models = {
+            model["name"] for model in summary["models"]
+            if model.get("status") == "success"
+        }
+        if "fct_demo_run_revenue" not in successful_models:
+            raise RuntimeError("The current dbt run did not successfully build fct_demo_run_revenue")
         _set(job, status="done", step="done", event_count=len(events),
              summary=summary, finished_at=time.time())
     except Exception as exc:
