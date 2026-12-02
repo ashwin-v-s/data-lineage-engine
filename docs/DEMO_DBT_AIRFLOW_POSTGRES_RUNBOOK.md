@@ -180,6 +180,8 @@ The successful run used:
 
 Those counts describe this run and this build. Runtime evidence is scoped to qualifying COMPLETE events; accepted START/test events are stored as run/event history but do not themselves produce dataset lineage evidence.
 
+Verification boundary: the successful rehearsal triggered the local runner directly, then verified Airflow, dbt, warehouse rows, and signed OpenLineage delivery. The dashboard's authenticated `folder_bundle` preview-and-commit is wired to run after the same button-triggered pipeline, and its parser is covered by tests, but that browser-session commit was not exercised during this command-line rehearsal. For the live presentation, trigger it from the signed-in dashboard so the manifest and run-results are also committed to the current user workspace.
+
 ## Important rehearsal cleanup
 
 One earlier rehearsal happened while the Vercel API function was unable to start because its deployment dependency list omitted `openai`. The local dbt models/tests succeeded but the publisher task failed, and the runner correctly marked that run failed. Production was repaired and redeployed; `/healthz` and auth configuration were checked, followed by the successful run above.
