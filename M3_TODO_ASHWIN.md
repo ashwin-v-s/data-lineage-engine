@@ -6,19 +6,32 @@
 - **P0.2: Auto re-embedding service** ✅ PUSHED (commit b894644)
 - **P0.3: Search UI with mode selector** ✅ PUSHED (commit 34cd8ed)
 
-## 🔥 P0 - DO NOW (CODE COMPLETE - JUST RUN IT!)
+## 🔥 P0 - DO NOW (WAITING FOR DATABASE_URL)
 
 ### 1. Make Semantic Search Live (30 mins)
-```bash
-# Add your OpenAI key to .env
-OPENAI_API_KEY=sk-...
+**Status:** ✅ OPENAI_API_KEY added | ⏳ Waiting for DATABASE_URL from M2
 
-# Run backfill
+```bash
+# ✅ DONE: Added OpenAI key to .env
+# ⏳ WAITING: DATABASE_URL from M2 (@AnaaMorr)
+
+# Once DATABASE_URL is received:
+
+# 1. Verify setup
+python scripts/verify_m3_setup.py
+
+# 2. Apply migration 0021
+python scripts/apply_migration_0021.py
+
+# 3. Run backfill
 python scripts/backfill_embeddings.py --dry-run
 python scripts/backfill_embeddings.py --limit 5
 python scripts/backfill_embeddings.py
 
-# Test it works
+# 4. Verify it works
+python scripts/verify_m3_setup.py
+
+# 5. Test API
 curl "http://localhost:8000/api/v1/search/hybrid?q=test&mode=semantic"
 ```
 
@@ -53,3 +66,45 @@ curl "http://localhost:8000/api/v1/search/hybrid?q=test&mode=semantic"
 
 ---
 **Next:** Run the backfill script!
+
+
+---
+
+## 🛠️ Helper Scripts Created
+
+**Location:** `scripts/`
+
+1. **`apply_migration_0021.py`** - Applies embedding diagnostics migration
+2. **`verify_m3_setup.py`** - Checks if everything is ready
+3. **`backfill_embeddings.py`** - Generates embeddings (already exists, enhanced)
+
+---
+
+## 📋 Checklist
+
+- [x] Code complete (all 3 P0 tasks)
+- [x] OPENAI_API_KEY added to .env
+- [x] Reply to M4 with status
+- [ ] Get DATABASE_URL from M2 (@AnaaMorr)
+- [ ] Apply migration 0021
+- [ ] Run backfill script
+- [ ] Verify semantic search works
+- [ ] Take demo screenshots
+
+---
+
+## 🚀 Once DATABASE_URL Received:
+
+**Total time: ~20 minutes**
+
+1. Run `python scripts/verify_m3_setup.py` → Check current state
+2. Run `python scripts/apply_migration_0021.py` → 2 mins
+3. Run `python scripts/backfill_embeddings.py` → 10-15 mins
+4. Run `python scripts/verify_m3_setup.py` → Confirm everything works
+5. Test API endpoint → Verify 200 response
+6. Take screenshots → For demo
+7. Reply to M4 → "✅ Semantic search live"
+
+---
+
+**Next:** Waiting for M2's DATABASE_URL response
