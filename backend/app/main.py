@@ -63,6 +63,11 @@ app = FastAPI(
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    # FastAPI 0.115+ ships native OpenTelemetry middleware that calls
+    # opentelemetry._logs.get_logger() positionally; opentelemetry 1.46+
+    # changed that signature to keyword-only, breaking every request.
+    # Disable native telemetry; we do not use it.
+    telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
 )
 
 
