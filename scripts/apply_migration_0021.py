@@ -9,11 +9,8 @@ import os
 import sys
 from pathlib import Path
 
-# Add backend to path
-backend_path = Path(__file__).parent.parent / "backend"
-sys.path.insert(0, str(backend_path))
-
-from app.db import get_db_connection
+# Simple direct connection
+import psycopg2
 
 
 def apply_migration():
@@ -34,18 +31,15 @@ def apply_migration():
     with open(migration_file, 'r', encoding='utf-8') as f:
         sql = f.read()
     
-    print("📋 SQL Preview:")
-    print("-" * 60)
-    # Show first 500 chars
-    preview = sql[:500] + ("..." if len(sql) > 500 else "")
-    print(preview)
-    print("-" * 60)
-    print()
-    
     # Connect to database
     print("🔌 Connecting to database...")
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        print("❌ DATABASE_URL not set in environment")
+        return False
+    
     try:
-        conn = get_db_connection()
+        conn = psycopg2.connect(database_url)
         cur = conn.cursor()
         print("✅ Connected!")
         print()

@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS embedding_diagnostics (
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     
     CONSTRAINT embedding_diagnostics_workspace_fk 
-        FOREIGN KEY (workspace_id) REFERENCES workspace(id) ON DELETE CASCADE
+        FOREIGN KEY (workspace_id) REFERENCES kairos_workspace(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_embedding_diagnostics_dataset 
