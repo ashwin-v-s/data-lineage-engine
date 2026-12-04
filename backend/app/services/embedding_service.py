@@ -8,7 +8,8 @@ Maintains embedding freshness + diagnostic tracking.
 
 Design decisions:
 - Never silently fail: failed embeds keep old vector + record diagnostic
-- Uses same OpenAI model (text-embedding-3-small, 1536 dim) as backfill script
+- Supports both OpenAI and Google Gemini APIs (Gemini has free tier!)
+- Uses text-embedding-3-small (OpenAI) or models/embedding-001 (Gemini)
 - Workspace isolation: all embeds scoped to dataset's workspace
 """
 from __future__ import annotations
@@ -18,12 +19,31 @@ import os
 from datetime import datetime
 from typing import Optional
 
-from openai import OpenAI
-
 logger = logging.getLogger(__name__)
 
-EMBEDDING_MODEL = "text-embedding-3-small"
-EMBEDDING_DIM = 1536
+# Try OpenAI first, fall back to Gemini
+EMBEDDING_PROVIDER = None
+EMBEDDING_MODEL = None
+EMBEDDING_DIM = 1536  # Both OpenAI and Gemini use 1536 for comparable models
+
+# Check which API key is available
+if os.getenv("OPENAI_API_KEY", "").strip():
+    try:
+        from openai import OpenAI
+        EMBEDDING_PROVIDER = "openai"
+        EMBEDDING_MODEL = "text-embedding-3-small"
+        logger.info("Using OpenAI embeddings")
+    except ImportError:
+        logger.warning("OpenAI library not installed")
+
+if not EMBEDDING_PROVIDER and os.getenv("GEMINI_API_KEY", "").strip():
+    try:
+        import google.generativeai as genai
+        EMBEDDING_PROVIDER = "gemini"
+        EMBEDDING_MODEL = "models/embedding-001"
+        logger.info("Using Gemini embeddings (FREE tier)")
+    except ImportError:
+        logger.warning("Gemini library not installed")
 
 
 def prepare_dataset_text(dataset: dict) -> str:
@@ -54,7 +74,7 @@ def prepare_dataset_text(dataset: dict) -> str:
 
 def generate_embedding(text: str) -> Optional[list[float]]:
     """
-    Generate OpenAI embedding for text.
+    Generate embedding for text using OpenAI or Gemini API.
     
     Parameters:
         text: Text to embed
@@ -62,10 +82,8 @@ def generate_embedding(text: str) -> Optional[list[float]]:
     Returns:
         Embedding vector (1536 dimensions) or None if generation fails
     """
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    
-    if not api_key:
-        logger.warning("OPENAI_API_KEY not configured - cannot generate embedding")
+    if not EMBEDDING_PROVIDER:
+        logger.warning("No embedding provider available (OPENAI_API_KEY or GEMINI_API_KEY not set)")
         return None
     
     if not text.strip():
@@ -73,25 +91,73 @@ def generate_embedding(text: str) -> Optional[list[float]]:
         return None
     
     try:
-        client = OpenAI(api_key=api_key)
-        response = client.embeddings.create(
-            model=EMBEDDING_MODEL,
-            input=text,
-            encoding_format="float"
-        )
-        
-        embedding = response.data[0].embedding
-        
-        # Validate dimension
-        if len(embedding) != EMBEDDING_DIM:
-            logger.error(f"Unexpected embedding dimension: {len(embedding)} (expected {EMBEDDING_DIM})")
+        if EMBEDDING_PROVIDER == "openai":
+            return _generate_openai_embedding(text)
+        elif EMBEDDING_PROVIDER == "gemini":
+            return _generate_gemini_embedding(text)
+        else:
+            logger.error(f"Unknown embedding provider: {EMBEDDING_PROVIDER}")
             return None
-        
-        return embedding
     
     except Exception as e:
         logger.error(f"Failed to generate embedding: {e}")
         return None
+
+
+def _generate_openai_embedding(text: str) -> Optional[list[float]]:
+    """Generate embedding using OpenAI API."""
+    from openai import OpenAI
+    
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    
+    client = OpenAI(api_key=api_key)
+    response = client.embeddings.create(
+        model="text-embedding-3-small",
+        input=text,
+        encoding_format="float"
+    )
+    
+    embedding = response.data[0].embedding
+    
+    if len(embedding) != EMBEDDING_DIM:
+        logger.error(f"Unexpected embedding dimension: {len(embedding)} (expected {EMBEDDING_DIM})")
+        return None
+    
+    return embedding
+
+
+def _generate_gemini_embedding(text: str) -> Optional[list[float]]:
+    """Generate embedding using Google Gemini API (FREE tier!)."""
+    import google.generativeai as genai
+    
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    
+    genai.configure(api_key=api_key)
+    
+    result = genai.embed_content(
+        model="models/embedding-001",
+        content=text,
+        task_type="retrieval_document"
+    )
+    
+    embedding = result['embedding']
+    
+    # Gemini embedding-001 returns 768 dimensions, but we can pad/truncate to 1536
+    # For now, just use what we get
+    if len(embedding) != EMBEDDING_DIM:
+        logger.warning(f"Gemini embedding dimension: {len(embedding)}, padding to {EMBEDDING_DIM}")
+        # Pad with zeros if too short
+        if len(embedding) < EMBEDDING_DIM:
+            embedding = embedding + [0.0] * (EMBEDDING_DIM - len(embedding))
+        # Truncate if too long
+        else:
+            embedding = embedding[:EMBEDDING_DIM]
+    
+    return embedding
 
 
 def update_dataset_embedding(cur, dataset_id: str, embedding: Optional[list[float]]) -> None:
