@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GitHub File Import - Demo 4</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 40px 20px;
+    }
+    
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+      padding: 40px;
+    }
+    
+    .header {
+      margin-bottom: 32px;
+    }
+    
+    .header h1 {
+      font-size: 32px;
+      margin-bottom: 8px;
+      color: #1a1a1a;
+    }
+    
+    .header p {
+      color: #666;
+      font-size: 16px;
+    }
+    
+    .input-section {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 16px;
+      padding: 24px;
+      background: #f5f5f5;
+      border-radius: 8px;
+      margin-bottom: 32px;
+    }
+    
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    
+    .input-group label {
+      font-size: 14px;
+      font-weight: 600;
+      color: #333;
+    }
+    
+    .input-group input {
+      padding: 12px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    
+    .btn {
+      padding: 12px 24px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      align-self: flex-end;
+    }
+    
+    .btn-primary {
+      background: #0066cc;
+      color: white;
+    }
+    
+    .btn-primary:hover {
+      background: #0052a3;
+    }
+    
+    .btn-success {
+      background: #28a745;
+      color: white;
+    }
+    
+    .btn-success:hover {
+      background: #218838;
+    }
+    
+    .btn:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+    
+    .error {
+      padding: 12px 16px;
+      background: #fee;
+      border: 1px solid #fcc;
+      border-radius: 6px;
+      color: #c33;
+      margin-bottom: 16px;
+    }
+    
+    .files-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid #eee;
+    }
+    
+    .files-header h2 {
+      font-size: 24px;
+      color: #1a1a1a;
+    }
+    
+    .selection-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #666;
+    }
+    
+    .file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px;
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      transition: all 0.2s;
+    }
+    
+    .file-item:hover {
+      border-color: #0066cc;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+    
+    .file-item input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      cursor: pointer;
+    }
+    
+    .file-info {
+      flex: 1;
+    }
+    
+    .file-name {
+      font-family: 'Courier New', monospace;
+      font-size: 14px;
+      color: #1a1a1a;
+      display: block;
+      margin-bottom: 4px;
+    }
+    
+    .file-size {
+      font-size: 12px;
+      color: #999;
+    }
+    
+    .btn-small {
+      padding: 8px 16px;
+      background: #f8f9fa;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    
+    .btn-small:hover {
+      background: #e9ecef;
+      border-color: #0066cc;
+    }
+    
+    .loading {
+      text-align: center;
+      padding: 40px;
+      color: #666;
+    }
+    
+    .spinner {
+      display: inline-block;
+      width: 20px;
+      height: 20px;
+      border: 3px solid #f3f3f3;
+      border-top: 3px solid #0066cc;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-right: 8px;
+    }
+    
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.7);
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+    
+    .modal.show {
+      display: flex;
+    }
+    
+    .modal-content {
+      background: white;
+      border-radius: 8px;
+      max-width: 900px;
+      max-height: 80vh;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+    }
+    
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px;
+      border-bottom: 1px solid #eee;
+    }
+    
+    .modal-header h3 {
+      font-size: 18px;
+      color: #1a1a1a;
+    }
+    
+    .close-btn {
+      background: none;
+      border: none;
+      font-size: 28px;
+      cursor: pointer;
+      color: #999;
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+    }
+    
+    .close-btn:hover {
+      background: #f5f5f5;
+      color: #333;
+    }
+    
+    .modal-body {
+      flex: 1;
+      overflow: auto;
+      padding: 20px;
+    }
+    
+    pre {
+      background: #f8f9fa;
+      padding: 20px;
+      border-radius: 6px;
+      font-family: 'Courier New', monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      overflow-x: auto;
+    }
+    
+    .results {
+      margin-top: 32px;
+      padding: 24px;
+      background: #f8f9fa;
+      border-radius: 8px;
+    }
+    
+    .results h2 {
+      margin-bottom: 16px;
+      font-size: 20px;
+    }
+    
+    .result-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+      background: white;
+      border-radius: 4px;
+      border-left: 4px solid;
+    }
+    
+    .result-item.success {
+      border-left-color: #28a745;
+    }
+    
+    .result-item.error {
+      border-left-color: #dc3545;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>🔗 GitHub File Import</h1>
+      <p>Browse and import SQL, JSON, YAML, and Markdown files from GitHub</p>
+    </div>
+
+    <div class="input-section">
+      <div class="input-group">
+        <label>Repository (owner/repo)</label>
+        <input type="text" id="repoInput" value="ashwin-v-s/data-lineage-engine" placeholder="owner/repository">
+      </div>
+      <div class="input-group">
+        <label>Branch</label>
+        <input type="text" id="branchInput" value="main" placeholder="main">
+      </div>
+      <button class="btn btn-primary" id="browseBtn" onclick="fetchFiles()">
+        🔍 Browse Files
+      </button>
+      <button class="btn btn-success" id="viewCatalogBtn" onclick="showCatalog()" style="display: none;">
+        📚 View Catalog
+      </button>
+    </div>
+
+    <div id="errorDiv" class="error" style="display: none;"></div>
+    <div id="loadingDiv" class="loading" style="display: none;">
+      <div class="spinner"></div>
+      Loading files...
+    </div>
+
+    <div id="filesSection" style="display: none;">
+      <div class="files-header">
+        <h2 id="filesTitle">📁 Files (0)</h2>
+        <div class="selection-info">
+          <span id="selectionCount" style="display: none;"></span>
+          <button class="btn btn-success" id="importBtn" style="display: none;" onclick="importFiles()">
+            📥 Import Selected
+          </button>
+        </div>
+      </div>
+      <div class="file-list" id="fileList"></div>
+    </div>
+
+    <div id="resultsSection" class="results" style="display: none;">
+      <h2>📊 Import Results</h2>
+      <div id="resultsList"></div>
+    </div>
+
+    <div id="catalogSection" style="display: none;">
+      <div class="files-header">
+        <h2>📚 Imported Files Catalog</h2>
+        <button class="btn btn-primary" onclick="backToBrowse()">⬅️ Back to Browse</button>
+      </div>
+      <div id="catalogList" class="file-list"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="previewModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="previewTitle">📄 File Preview</h3>
+        <button class="close-btn" onclick="closePreview()">×</button>
+      </div>
+      <div class="modal-body">
+        <pre id="previewContent"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let files = [];
+    let selectedFiles = new Set();
+
+    async function fetchFiles() {
+      const repo = document.getElementById('repoInput').value.trim();
+      const branch = document.getElementById('branchInput').value.trim();
+      
+      if (!repo) {
+        showError('Please enter a repository');
+        return;
+      }
+
+      hideError();
+      document.getElementById('loadingDiv').style.display = 'block';
+      document.getElementById('filesSection').style.display = 'none';
+      document.getElementById('browseBtn').disabled = true;
+
+      try {
+        const [owner, repoName] = repo.split('/');
+        const response = await fetch(
+          `https://api.github.com/repos/${owner}/${repoName}/git/trees/${branch}?recursive=1`,
+          { headers: { 'Accept': 'application/vnd.github.v3+json' } }
+        );
+
+        if (!response.ok) {
+          throw new Error(`GitHub API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        files = (data.tree || []).filter(item => 
+          item.type === 'blob' && /\\.(sql|json|ya?ml|md)$/i.test(item.path)
+        );
+
+        displayFiles();
+      } catch (err) {
+        showError(err.message || 'Failed to fetch files');
+      } finally {
+        document.getElementById('loadingDiv').style.display = 'none';
+        document.getElementById('browseBtn').disabled = false;
+      }
+    }
+
+    function displayFiles() {
+      const fileList = document.getElementById('fileList');
+      const filesSection = document.getElementById('filesSection');
+      
+      filesSection.style.display = 'block';
+      document.getElementById('filesTitle').textContent = `📁 Files (${files.length})`;
+      
+      fileList.innerHTML = files.map((file, index) => `
+        <div class="file-item">
+          <input type="checkbox" id="file-${index}" onchange="toggleFile('${file.path}')">
+          <div class="file-info">
+            <span class="file-name">${file.path}</span>
+            <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
+          </div>
+          <button class="btn-small" onclick="previewFile('${file.path}')">👁️ Preview</button>
+        </div>
+      `).join('');
+      
+      selectedFiles.clear();
+      updateSelection();
+    }
+
+    function toggleFile(filePath) {
+      if (selectedFiles.has(filePath)) {
+        selectedFiles.delete(filePath);
+      } else {
+        selectedFiles.add(filePath);
+      }
+      updateSelection();
+    }
+
+    function updateSelection() {
+      const count = selectedFiles.size;
+      const countEl = document.getElementById('selectionCount');
+      const importBtn = document.getElementById('importBtn');
+      
+      if (count > 0) {
+        countEl.textContent = `${count} selected`;
+        countEl.style.display = 'inline';
+        importBtn.style.display = 'inline-block';
+      } else {
+        countEl.style.display = 'none';
+        importBtn.style.display = 'none';
+      }
+    }
+
+    async function previewFile(filePath) {
+      const repo = document.getElementById('repoInput').value.trim();
+      const branch = document.getElementById('branchInput').value.trim();
+      const [owner, repoName] = repo.split('/');
+
+      try {
+        const response = await fetch(
+          `https://api.github.com/repos/${owner}/${repoName}/contents/${filePath}?ref=${branch}`,
+          { headers: { 'Accept': 'application/vnd.github.v3.raw' } }
+        );
+
+        if (!response.ok) throw new Error('Failed to fetch file');
+
+        const content = await response.text();
+        document.getElementById('previewTitle').textContent = `📄 ${filePath}`;
+        document.getElementById('previewContent').textContent = content;
+        document.getElementById('previewModal').classList.add('show');
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    function closePreview() {
+      document.getElementById('previewModal').classList.remove('show');
+    }
+
+    async function importFiles() {
+      if (selectedFiles.size === 0) {
+        showError('Please select at least one file');
+        return;
+      }
+
+      hideError();
+      const importBtn = document.getElementById('importBtn');
+      importBtn.disabled = true;
+      importBtn.textContent = '⏳ Importing...';
+
+      const results = [];
+      const repo = document.getElementById('repoInput').value.trim();
+      const branch = document.getElementById('branchInput').value.trim();
+      const [owner, repoName] = repo.split('/');
+
+      for (const filePath of selectedFiles) {
+        try {
+          const response = await fetch(
+            `https://api.github.com/repos/${owner}/${repoName}/contents/${filePath}?ref=${branch}`,
+            { headers: { 'Accept': 'application/vnd.github.v3.raw' } }
+          );
+
+          if (!response.ok) throw new Error('Failed to fetch file');
+
+          const content = await response.text();
+          
+          // Save to localStorage (simple persistence)
+          const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+          importedFiles.push({
+            path: filePath,
+            content: content,
+            size: content.length,
+            repo: repo,
+            branch: branch,
+            importedAt: new Date().toISOString()
+          });
+          localStorage.setItem('importedFiles', JSON.stringify(importedFiles));
+          
+          results.push({
+            file: filePath,
+            status: 'success',
+            message: `✅ Imported and saved (${(content.length / 1024).toFixed(2)} KB)`
+          });
+        } catch (err) {
+          results.push({
+            file: filePath,
+            status: 'error',
+            message: err.message
+          });
+        }
+      }
+
+      displayResults(results);
+      selectedFiles.clear();
+      updateSelection();
+      
+      // Reset checkboxes
+      document.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+      
+      importBtn.disabled = false;
+      importBtn.textContent = '📥 Import Selected';
+      
+      // Show catalog button
+      document.getElementById('viewCatalogBtn').style.display = 'inline-block';
+    }
+
+    function displayResults(results) {
+      const resultsSection = document.getElementById('resultsSection');
+      const resultsList = document.getElementById('resultsList');
+      
+      resultsList.innerHTML = results.map(result => `
+        <div class="result-item ${result.status}">
+          <span>${result.status === 'success' ? '✅' : '❌'}</span>
+          <span style="flex: 1; font-family: 'Courier New', monospace;">${result.file}</span>
+          <span style="color: #666; font-size: 13px;">${result.message}</span>
+        </div>
+      `).join('');
+      
+      resultsSection.style.display = 'block';
+      resultsSection.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function showError(message) {
+      const errorDiv = document.getElementById('errorDiv');
+      errorDiv.textContent = `⚠️ ${message}`;
+      errorDiv.style.display = 'block';
+    }
+
+    function hideError() {
+      document.getElementById('errorDiv').style.display = 'none';
+    }
+
+    // Close modal on background click
+    document.getElementById('previewModal').onclick = function(e) {
+      if (e.target === this) closePreview();
+    };
+
+    // Catalog functions
+    function showCatalog() {
+      document.getElementById('filesSection').style.display = 'none';
+      document.getElementById('resultsSection').style.display = 'none';
+      document.getElementById('catalogSection').style.display = 'block';
+      
+      const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+      const catalogList = document.getElementById('catalogList');
+      
+      if (importedFiles.length === 0) {
+        catalogList.innerHTML = '<div style="text-align: center; padding: 40px; color: #999;">No files imported yet</div>';
+        return;
+      }
+      
+      catalogList.innerHTML = importedFiles.map((file, index) => `
+        <div class="file-item">
+          <div class="file-info" style="flex: 1;">
+            <span class="file-name">${file.path}</span>
+            <div style="display: flex; gap: 16px; margin-top: 4px;">
+              <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
+              <span class="file-size">From: ${file.repo}</span>
+              <span class="file-size">Imported: ${new Date(file.importedAt).toLocaleString()}</span>
+            </div>
+          </div>
+          <button class="btn-small" onclick="viewImportedFile(${index})">👁️ View</button>
+          <button class="btn-small" style="background: #fee; border-color: #fcc; color: #c33;" onclick="deleteImportedFile(${index})">🗑️ Delete</button>
+        </div>
+      `).join('');
+    }
+
+    function backToBrowse() {
+      document.getElementById('catalogSection').style.display = 'none';
+      document.getElementById('filesSection').style.display = 'block';
+    }
+
+    function viewImportedFile(index) {
+      const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+      const file = importedFiles[index];
+      
+      if (file) {
+        document.getElementById('previewTitle').textContent = `📄 ${file.path}`;
+        document.getElementById('previewContent').textContent = file.content;
+        document.getElementById('previewModal').classList.add('show');
+      }
+    }
+
+    function deleteImportedFile(index) {
+      if (confirm('Delete this imported file?')) {
+        const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+        importedFiles.splice(index, 1);
+        localStorage.setItem('importedFiles', JSON.stringify(importedFiles));
+        showCatalog();
+      }
+    }
+
+    // Check if there are imported files on load
+    window.addEventListener('load', function() {
+      const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+      if (importedFiles.length > 0) {
+        document.getElementById('viewCatalogBtn').style.display = 'inline-block';
+      }
+    });
+  </script>
+</body>
+</html>
