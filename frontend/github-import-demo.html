@@ -334,7 +334,7 @@
     <div class="input-section">
       <div class="input-group">
         <label>Repository (owner/repo)</label>
-        <input type="text" id="repoInput" value="ashwin-v-s/data-lineage-engine" placeholder="owner/repository">
+        <input type="text" id="repoInput" value="dbt-labs/jaffle_shop" placeholder="owner/repository">
       </div>
       <div class="input-group">
         <label>Branch</label>
@@ -343,8 +343,14 @@
       <button class="btn btn-primary" id="browseBtn" onclick="fetchFiles()">
         🔍 Browse Files
       </button>
+      <button class="btn btn-success" id="importAllBtn" onclick="importAllFiles()" style="display: none;">
+        📥 Import All SQL Files
+      </button>
       <button class="btn btn-success" id="viewCatalogBtn" onclick="showCatalog()" style="display: none;">
         📚 View Catalog
+      </button>
+      <button class="btn btn-success" id="viewLineageBtn" onclick="showLineage()" style="display: none;">
+        🔗 View Lineage Graph
       </button>
     </div>
 
@@ -378,6 +384,26 @@
         <button class="btn btn-primary" onclick="backToBrowse()">⬅️ Back to Browse</button>
       </div>
       <div id="catalogList" class="file-list"></div>
+    </div>
+
+    <div id="lineageSection" style="display: none;">
+      <div class="files-header">
+        <h2>🔗 Data Lineage Graph</h2>
+        <div style="display: flex; gap: 12px;">
+          <button class="btn btn-primary" onclick="backToCatalogFromLineage()">📚 Back to Catalog</button>
+          <button class="btn btn-primary" onclick="backToBrowse()">⬅️ Back to Browse</button>
+        </div>
+      </div>
+      <div id="lineageCanvas" style="width: 100%; height: 600px; background: #f8f9fa; border-radius: 8px; position: relative; overflow: auto; padding: 40px;">
+        <svg id="lineageSvg" style="width: 100%; height: 100%;"></svg>
+      </div>
+      <div style="margin-top: 16px; padding: 16px; background: #e3f2fd; border-radius: 6px;">
+        <strong>Legend:</strong>
+        <span style="margin-left: 16px;">🔵 Source Tables (FROM, JOIN)</span>
+        <span style="margin-left: 16px;">🟢 Target Tables (CREATE, INSERT)</span>
+        <span style="margin-left: 16px;">📄 SQL Files</span>
+        <span style="margin-left: 16px;">→ Dependencies</span>
+      </div>
     </div>
   </div>
 
@@ -477,22 +503,46 @@
 
       try {
         const [owner, repoName] = repo.split('/');
+        
+        if (!owner || !repoName) {
+          throw new Error('Invalid repository format. Use: owner/repo');
+        }
+        
+        console.log('Fetching from:', `https://api.github.com/repos/${owner}/${repoName}/git/trees/${branch}?recursive=1`);
+        
         const response = await fetch(
           `https://api.github.com/repos/${owner}/${repoName}/git/trees/${branch}?recursive=1`,
           { headers: { 'Accept': 'application/vnd.github.v3+json' } }
         );
 
+        console.log('Response status:', response.status);
+        
         if (!response.ok) {
-          throw new Error(`GitHub API error: ${response.status}`);
+          const errorData = await response.json().catch(() => ({}));
+          console.error('GitHub API error:', errorData);
+          throw new Error(`GitHub API error: ${response.status} - ${errorData.message || 'Unknown error'}`);
         }
 
         const data = await response.json();
+        console.log('Got tree data:', data);
+        
+        if (!data.tree) {
+          throw new Error('No tree data returned from GitHub');
+        }
+        
         files = (data.tree || []).filter(item => 
-          item.type === 'blob' && /\\.(sql|json|ya?ml|md)$/i.test(item.path)
+          item.type === 'blob' && /\.(sql|json|ya?ml|md)$/i.test(item.path)
         );
+        
+        console.log('Filtered files:', files.length);
 
-        displayFiles();
+        if (files.length === 0) {
+          showError('No SQL, JSON, YAML, or Markdown files found in this repository');
+        } else {
+          displayFiles();
+        }
       } catch (err) {
+        console.error('Error:', err);
         showError(err.message || 'Failed to fetch files');
       } finally {
         document.getElementById('loadingDiv').style.display = 'none';
@@ -506,6 +556,13 @@
       
       filesSection.style.display = 'block';
       document.getElementById('filesTitle').textContent = `📁 Files (${files.length})`;
+      
+      // Show import all button for SQL files
+      const sqlCount = files.filter(f => f.path.toLowerCase().endsWith('.sql')).length;
+      if (sqlCount > 0) {
+        document.getElementById('importAllBtn').style.display = 'inline-block';
+        document.getElementById('importAllBtn').textContent = `📥 Import All ${sqlCount} SQL Files`;
+      }
       
       fileList.innerHTML = files.map((file, index) => `
         <div class="file-item">
@@ -773,8 +830,256 @@
       const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
       if (importedFiles.length > 0) {
         document.getElementById('viewCatalogBtn').style.display = 'inline-block';
+        document.getElementById('viewLineageBtn').style.display = 'inline-block';
       }
     });
+
+    async function importAllFiles() {
+      const sqlFiles = files.filter(f => f.path.toLowerCase().endsWith('.sql'));
+      
+      if (sqlFiles.length === 0) {
+        showError('No SQL files found');
+        return;
+      }
+
+      hideError();
+      const importBtn = document.getElementById('importAllBtn');
+      importBtn.disabled = true;
+      importBtn.textContent = `⏳ Importing ${sqlFiles.length} files...`;
+
+      const repo = document.getElementById('repoInput').value.trim();
+      const branch = document.getElementById('branchInput').value.trim();
+      const [owner, repoName] = repo.split('/');
+
+      let imported = 0;
+      const results = [];
+
+      for (const file of sqlFiles) {
+        try {
+          const response = await fetch(
+            `https://api.github.com/repos/${owner}/${repoName}/contents/${file.path}?ref=${branch}`,
+            { headers: { 'Accept': 'application/vnd.github.v3.raw' } }
+          );
+
+          if (!response.ok) throw new Error('Failed to fetch');
+
+          const content = await response.text();
+          const lineage = parseSQLFile(content);
+          
+          const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+          
+          // Check if already imported
+          const existingIndex = importedFiles.findIndex(f => f.path === file.path && f.repo === repo);
+          if (existingIndex >= 0) {
+            importedFiles[existingIndex] = {
+              path: file.path,
+              content: content,
+              size: content.length,
+              repo: repo,
+              branch: branch,
+              importedAt: new Date().toISOString(),
+              lineage: lineage,
+              fileType: 'sql'
+            };
+          } else {
+            importedFiles.push({
+              path: file.path,
+              content: content,
+              size: content.length,
+              repo: repo,
+              branch: branch,
+              importedAt: new Date().toISOString(),
+              lineage: lineage,
+              fileType: 'sql'
+            });
+          }
+          
+          localStorage.setItem('importedFiles', JSON.stringify(importedFiles));
+          
+          imported++;
+          importBtn.textContent = `⏳ ${imported}/${sqlFiles.length}`;
+          
+          results.push({
+            file: file.path,
+            status: 'success',
+            message: `✅ ${lineage.tablesUsed.length + lineage.tablesCreated.length} tables`
+          });
+        } catch (err) {
+          results.push({
+            file: file.path,
+            status: 'error',
+            message: err.message
+          });
+        }
+      }
+
+      displayResults(results);
+      
+      importBtn.disabled = false;
+      importBtn.textContent = `📥 Import All SQL Files`;
+      
+      document.getElementById('viewCatalogBtn').style.display = 'inline-block';
+      document.getElementById('viewLineageBtn').style.display = 'inline-block';
+    }
+
+    function showLineage() {
+      document.getElementById('filesSection').style.display = 'none';
+      document.getElementById('resultsSection').style.display = 'none';
+      document.getElementById('catalogSection').style.display = 'none';
+      document.getElementById('lineageSection').style.display = 'block';
+      
+      drawLineageGraph();
+    }
+
+    function backToCatalogFromLineage() {
+      document.getElementById('lineageSection').style.display = 'none';
+      showCatalog();
+    }
+
+    function drawLineageGraph() {
+      const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
+      
+      if (importedFiles.length === 0) {
+        document.getElementById('lineageCanvas').innerHTML = '<div style="text-align: center; padding: 100px; color: #999;">No files imported yet</div>';
+        return;
+      }
+
+      // Build graph data
+      const nodes = new Map(); // table name -> {type: 'source'|'target', files: []}
+      const edges = []; // {from: table, to: file, type: 'uses'} or {from: file, to: table, type: 'creates'}
+      
+      importedFiles.forEach(file => {
+        if (!file.lineage) return;
+        
+        // Source tables (tables used)
+        file.lineage.tablesUsed.forEach(table => {
+          if (!nodes.has(table)) {
+            nodes.set(table, { type: 'source', files: [] });
+          }
+          nodes.get(table).files.push(file.path);
+          edges.push({ from: table, to: file.path, type: 'uses' });
+        });
+        
+        // Target tables (tables created)
+        file.lineage.tablesCreated.forEach(table => {
+          if (!nodes.has(table)) {
+            nodes.set(table, { type: 'target', files: [] });
+          } else {
+            nodes.get(table).type = 'both'; // Both source and target
+          }
+          nodes.get(table).files.push(file.path);
+          edges.push({ from: file.path, to: table, type: 'creates' });
+        });
+      });
+
+      // Simple layout
+      const svg = document.getElementById('lineageSvg');
+      const width = 1000;
+      const height = 600;
+      svg.setAttribute('width', width);
+      svg.setAttribute('height', height);
+      svg.innerHTML = '';
+
+      // Position nodes
+      const tableNodes = Array.from(nodes.entries());
+      const fileNodes = importedFiles.map(f => f.path);
+      
+      const leftX = 150;
+      const rightX = 850;
+      const fileX = 500;
+      
+      const positions = new Map();
+      
+      // Position source tables on left
+      tableNodes.forEach(([name, data], i) => {
+        if (data.type === 'source' || data.type === 'both') {
+          positions.set(name, { x: leftX, y: 100 + i * 80, type: data.type });
+        }
+      });
+      
+      // Position files in middle
+      fileNodes.forEach((name, i) => {
+        positions.set(name, { x: fileX, y: 100 + i * 80, type: 'file' });
+      });
+      
+      // Position target tables on right
+      let targetY = 100;
+      tableNodes.forEach(([name, data]) => {
+        if (data.type === 'target' && !positions.has(name)) {
+          positions.set(name, { x: rightX, y: targetY, type: data.type });
+          targetY += 80;
+        }
+      });
+
+      // Draw edges
+      edges.forEach(edge => {
+        const from = positions.get(edge.from);
+        const to = positions.get(edge.to);
+        if (!from || !to) return;
+        
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', from.x + 60);
+        line.setAttribute('y1', from.y + 15);
+        line.setAttribute('x2', to.x);
+        line.setAttribute('y2', to.y + 15);
+        line.setAttribute('stroke', edge.type === 'uses' ? '#0066cc' : '#28a745');
+        line.setAttribute('stroke-width', '2');
+        line.setAttribute('marker-end', 'url(#arrowhead)');
+        svg.appendChild(line);
+      });
+
+      // Draw nodes
+      positions.forEach((pos, name) => {
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', pos.x);
+        rect.setAttribute('y', pos.y);
+        rect.setAttribute('width', pos.type === 'file' ? 200 : 120);
+        rect.setAttribute('height', '30');
+        rect.setAttribute('rx', '4');
+        
+        if (pos.type === 'file') {
+          rect.setAttribute('fill', '#fff');
+          rect.setAttribute('stroke', '#666');
+        } else if (pos.type === 'source') {
+          rect.setAttribute('fill', '#e3f2fd');
+          rect.setAttribute('stroke', '#0066cc');
+        } else {
+          rect.setAttribute('fill', '#d4edda');
+          rect.setAttribute('stroke', '#28a745');
+        }
+        rect.setAttribute('stroke-width', '2');
+        
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('x', pos.x + (pos.type === 'file' ? 100 : 60));
+        text.setAttribute('y', pos.y + 20);
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('font-size', '12');
+        text.setAttribute('fill', '#333');
+        text.textContent = name.length > 25 ? name.substring(0, 22) + '...' : name;
+        
+        g.appendChild(rect);
+        g.appendChild(text);
+        svg.appendChild(g);
+      });
+
+      // Add arrowhead marker
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+      marker.setAttribute('id', 'arrowhead');
+      marker.setAttribute('markerWidth', '10');
+      marker.setAttribute('markerHeight', '10');
+      marker.setAttribute('refX', '9');
+      marker.setAttribute('refY', '3');
+      marker.setAttribute('orient', 'auto');
+      const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+      polygon.setAttribute('points', '0 0, 10 3, 0 6');
+      polygon.setAttribute('fill', '#666');
+      marker.appendChild(polygon);
+      defs.appendChild(marker);
+      svg.insertBefore(defs, svg.firstChild);
+    }
   </script>
 </body>
 </html>
