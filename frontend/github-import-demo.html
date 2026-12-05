@@ -397,6 +397,70 @@
     let files = [];
     let selectedFiles = new Set();
 
+    // Simple SQL parser to extract table names
+    function parseSQLFile(content) {
+      const lineage = {
+        tablesUsed: new Set(),
+        tablesCreated: new Set(),
+        type: 'unknown'
+      };
+
+      // Normalize SQL
+      const sql = content.toUpperCase();
+
+      // Find CREATE TABLE/VIEW
+      const createMatches = sql.match(/CREATE\s+(TABLE|VIEW|TEMP\s+TABLE|TEMPORARY\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Z_][A-Z0-9_\.]*)/gi);
+      if (createMatches) {
+        createMatches.forEach(match => {
+          const parts = match.match(/CREATE\s+(?:TABLE|VIEW|TEMP|TEMPORARY)\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Z_][A-Z0-9_\.]*)/i);
+          if (parts && parts[1]) {
+            lineage.tablesCreated.add(parts[1].toLowerCase());
+            lineage.type = 'creates_table';
+          }
+        });
+      }
+
+      // Find FROM clauses
+      const fromMatches = sql.match(/FROM\s+([A-Z_][A-Z0-9_\.]*)/gi);
+      if (fromMatches) {
+        fromMatches.forEach(match => {
+          const parts = match.match(/FROM\s+([A-Z_][A-Z0-9_\.]*)/i);
+          if (parts && parts[1]) {
+            lineage.tablesUsed.add(parts[1].toLowerCase());
+          }
+        });
+      }
+
+      // Find JOIN clauses
+      const joinMatches = sql.match(/JOIN\s+([A-Z_][A-Z0-9_\.]*)/gi);
+      if (joinMatches) {
+        joinMatches.forEach(match => {
+          const parts = match.match(/JOIN\s+([A-Z_][A-Z0-9_\.]*)/i);
+          if (parts && parts[1]) {
+            lineage.tablesUsed.add(parts[1].toLowerCase());
+          }
+        });
+      }
+
+      // Find INSERT INTO
+      const insertMatches = sql.match(/INSERT\s+INTO\s+([A-Z_][A-Z0-9_\.]*)/gi);
+      if (insertMatches) {
+        insertMatches.forEach(match => {
+          const parts = match.match(/INSERT\s+INTO\s+([A-Z_][A-Z0-9_\.]*)/i);
+          if (parts && parts[1]) {
+            lineage.tablesCreated.add(parts[1].toLowerCase());
+            lineage.type = 'modifies_table';
+          }
+        });
+      }
+
+      return {
+        tablesUsed: Array.from(lineage.tablesUsed),
+        tablesCreated: Array.from(lineage.tablesCreated),
+        type: lineage.type
+      };
+    }
+
     async function fetchFiles() {
       const repo = document.getElementById('repoInput').value.trim();
       const branch = document.getElementById('branchInput').value.trim();
@@ -535,6 +599,12 @@
 
           const content = await response.text();
           
+          // Parse SQL to extract lineage
+          let lineage = { tablesUsed: [], tablesCreated: [], type: 'unknown' };
+          if (filePath.toLowerCase().endsWith('.sql')) {
+            lineage = parseSQLFile(content);
+          }
+          
           // Save to localStorage (simple persistence)
           const importedFiles = JSON.parse(localStorage.getItem('importedFiles') || '[]');
           importedFiles.push({
@@ -543,7 +613,9 @@
             size: content.length,
             repo: repo,
             branch: branch,
-            importedAt: new Date().toISOString()
+            importedAt: new Date().toISOString(),
+            lineage: lineage,
+            fileType: filePath.split('.').pop().toLowerCase()
           });
           localStorage.setItem('importedFiles', JSON.stringify(importedFiles));
           
@@ -620,20 +692,55 @@
         return;
       }
       
-      catalogList.innerHTML = importedFiles.map((file, index) => `
-        <div class="file-item">
-          <div class="file-info" style="flex: 1;">
-            <span class="file-name">${file.path}</span>
-            <div style="display: flex; gap: 16px; margin-top: 4px;">
-              <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
-              <span class="file-size">From: ${file.repo}</span>
-              <span class="file-size">Imported: ${new Date(file.importedAt).toLocaleString()}</span>
+      catalogList.innerHTML = importedFiles.map((file, index) => {
+        let lineageHtml = '';
+        if (file.lineage && file.fileType === 'sql') {
+          const tablesUsed = file.lineage.tablesUsed || [];
+          const tablesCreated = file.lineage.tablesCreated || [];
+          
+          lineageHtml = `
+            <div style="margin-top: 12px; padding: 12px; background: #f8f9fa; border-radius: 4px; font-size: 13px;">
+              ${tablesUsed.length > 0 ? `
+                <div style="margin-bottom: 8px;">
+                  <strong style="color: #0066cc;">📥 Tables Used:</strong>
+                  <div style="margin-top: 4px;">
+                    ${tablesUsed.map(t => `<span style="background: #e3f2fd; padding: 4px 8px; border-radius: 3px; margin-right: 6px; display: inline-block; margin-top: 4px;">${t}</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${tablesCreated.length > 0 ? `
+                <div>
+                  <strong style="color: #28a745;">📤 Tables Created:</strong>
+                  <div style="margin-top: 4px;">
+                    ${tablesCreated.map(t => `<span style="background: #d4edda; padding: 4px 8px; border-radius: 3px; margin-right: 6px; display: inline-block; margin-top: 4px;">${t}</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${tablesUsed.length === 0 && tablesCreated.length === 0 ? `
+                <span style="color: #999;">No table dependencies detected</span>
+              ` : ''}
             </div>
+          `;
+        }
+        
+        return `
+          <div class="file-item" style="flex-direction: column; align-items: stretch;">
+            <div style="display: flex; align-items: center; width: 100%;">
+              <div class="file-info" style="flex: 1;">
+                <span class="file-name">${file.path}</span>
+                <div style="display: flex; gap: 16px; margin-top: 4px;">
+                  <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
+                  <span class="file-size">From: ${file.repo}</span>
+                  <span class="file-size">Imported: ${new Date(file.importedAt).toLocaleString()}</span>
+                </div>
+              </div>
+              <button class="btn-small" onclick="viewImportedFile(${index})">👁️ View</button>
+              <button class="btn-small" style="background: #fee; border-color: #fcc; color: #c33;" onclick="deleteImportedFile(${index})">🗑️ Delete</button>
+            </div>
+            ${lineageHtml}
           </div>
-          <button class="btn-small" onclick="viewImportedFile(${index})">👁️ View</button>
-          <button class="btn-small" style="background: #fee; border-color: #fcc; color: #c33;" onclick="deleteImportedFile(${index})">🗑️ Delete</button>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function backToBrowse() {
